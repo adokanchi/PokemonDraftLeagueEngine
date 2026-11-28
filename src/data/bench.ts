@@ -38,16 +38,31 @@ export function megasFromLog(lines: string[]): Record<SideId, Record<string, str
 	return out;
 }
 
-/** Best guess at all six of a side's sets, from the whole game (preview order). */
+/**
+ * Best guess at all six of a side's sets, from the whole game (preview order). Items are chosen
+ * jointly (item clause): the most certain Pokémon pick first, the rest take their likeliest set
+ * whose item is still free.
+ */
 export function hindsightTeam(lines: string[], side: SideId, opts: { prior?: SetPrior; megaStones?: Record<string, string>; seed?: number } = {}): PokemonSet[] {
 	const model = new OpponentModel({ side, ownTeam: [], prior: opts.prior, megaStones: opts.megaStones, seed: opts.seed });
 	for (const line of lines) model.feed(line);
-	const out: PokemonSet[] = [];
-	for (const species of model.state.sides[side].preview) {
-		const set = model.posterior(species)[0]?.set;
-		if (set) out.push({ ...set, name: species, species });
+	const preview = model.state.sides[side].preview;
+	const posts = preview.map(species => model.posterior(species));
+	const known = model.factsSummary();
+	const order = preview.map((_, i) => i).sort((a, b) =>
+		(known[preview[b]!]?.item ? 2 : 0) - (known[preview[a]!]?.item ? 2 : 0) || (posts[b]![0]?.p ?? 0) - (posts[a]![0]?.p ?? 0));
+	const taken = new Set<string>();
+	const chosen: (PokemonSet | undefined)[] = [];
+	for (const i of order) {
+		const post = posts[i]!;
+		const pick = post.find(c => !c.set.item || !taken.has(toID(c.set.item))) ?? post[0];
+		if (!pick) continue;
+		const set = { ...pick.set, name: preview[i]!, species: preview[i]! };
+		if (set.item && taken.has(toID(set.item))) set.item = '';
+		if (set.item) taken.add(toID(set.item));
+		chosen[i] = set;
 	}
-	return out;
+	return chosen.filter((s): s is PokemonSet => !!s);
 }
 
 /**

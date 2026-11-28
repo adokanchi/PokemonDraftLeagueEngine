@@ -149,3 +149,30 @@ test('training examples encode the labelled choices against their own tokens', a
 	}
 	expect(checked).toBeGreaterThan(100);
 }, 120_000);
+
+test('"not Choice-locked" evidence is never wrong, and hindsight teams respect the item clause', async () => {
+	const { BattleLogParser } = await import('../src/state/parser.js');
+	const { hindsightTeam } = await import('../src/data/bench.js');
+	const { resolveFormat } = await import('../src/config.js');
+	const dex = resolveFormat().dex;
+	let fired = 0, wrong = 0;
+	for (let seed = 1; seed <= 120; seed++) {
+		const b = randomBattle(seed, true); const rng = makeRng(seed);
+		while (!b.ended && b.turn < 40) for (const s of sidesNeedingChoice(b)) { const o = legalChoices(b, s); submit(b, s, o[Math.floor(rng() * o.length)]!); if (b.ended) break; }
+		const truth = new Map(b.sides.flatMap(side => side.pokemon.map(p => [`${side.id}:${p.set.species}`, p.set] as const)));
+		const lines = viewOfLog(b.log);
+		const p = new BattleLogParser({ onEvent: e => {
+			if (e.type !== 'notchoice') return;
+			fired++;
+			const set = truth.get(`${e.mon.side}:${e.mon.teamSpecies}`);
+			if (set && dex.items.get(set.item).isChoice && toID(set.ability) !== 'klutz') wrong++;
+		} });
+		for (const l of lines) p.feed(l);
+		for (const side of ['p1', 'p2'] as const) {
+			const items = hindsightTeam(lines, side).map(s => toID(s.item)).filter(Boolean);
+			expect(new Set(items).size).toBe(items.length);
+		}
+	}
+	expect(fired).toBeGreaterThan(500);
+	expect(wrong).toBe(0);
+}, 300_000);

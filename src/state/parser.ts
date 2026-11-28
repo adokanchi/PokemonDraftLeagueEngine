@@ -28,7 +28,9 @@ const EFFECT_LINES = new Set(['-damage', '-heal', '-sethp', '-status', '-curesta
 export type ParserEvent =
 	| { type: 'ability'; mon: MonState; ability: string }
 	| { type: 'item'; mon: MonState; item: string; how: 'held' | 'lost' }
-	| { type: 'move'; mon: MonState; move: string };
+	| { type: 'move'; mon: MonState; move: string }
+	/** It used a second, different move without switching out or its item changing: not holding a Choice item. */
+	| { type: 'notchoice'; mon: MonState };
 
 export interface ParseOptions {
 	/** Called whenever an ability/item/move is revealed for a Pokémon (repeats included). */
@@ -676,6 +678,11 @@ export class BattleLogParser {
 					user.moves[id]!.uses++;
 				}
 				if (!user.transformedInto) this.opts.onEvent?.({ type: 'move', mon: user, move: id });
+				if (user.stint && !user.transformedInto && !charged && !continuing && !user.item.swapped && !user.stint.itemLost && user.item.current !== ''
+					&& !user.stint.itemChangedSinceMove && !st.field.pseudoWeather.magicroom && !user.volatiles.embargo && user.ability !== 'klutz'
+					&& Object.keys(user.stint.moves).some(m => m !== id)) {
+					this.opts.onEvent?.({ type: 'notchoice', mon: user });
+				}
 				user.lastMove = id;
 				user.lastMoveTurn = st.turn;
 				if (user.stint) {
