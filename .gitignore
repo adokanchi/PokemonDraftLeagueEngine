@@ -10,3 +10,4 @@ data/replays/
 data/positions/
 data/features/
 models/
+__pycache__/
