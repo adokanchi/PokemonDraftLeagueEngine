@@ -1,0 +1,277 @@
+"""Train the policy/value network (model.py) on the data from `npm run featurize`.
+
+    python python/train.py data/features/gen9championsvgc2026regmc --out models/v1
+    python python/train.py DIR --epochs 20 --batch 2048 --d 384 --layers 6 --loser-weight 0.3
+
+Splits: held-out games (meta held_out, about 1 in 20) are only used for the final report; 2% of
+the remaining games are a validation set that picks the best epoch.
+
+Losses: value (who wins, every position), action (each labelled Pokémon's move or switch-in),
+target (for moves, when the log showed it), Mega. The loser's choices count --loser-weight as
+much as the winner's.
+
+Reported at the end, on held-out positions (winners' choices, like `npm run replay-bench`):
+  action   same move, or a switch when they switched   full   also same target / same Pokémon
+  baselines: random legal action; the move this species uses most in training.
+Writes OUT/model.pt (weights + config) and OUT/metrics.json.
+"""
+import argparse
+import json
+import math
+import os
+import sys
+import time
+
+import numpy as np
+import torch
+import torch.nn.functional as F
+
+sys.path.insert(0, os.path.dirname(__file__))
+from dataset import load as load_dataset  # noqa: E402
+from model import Net, load_properties, save  # noqa: E402
+
+
+def parse():
+    a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    a.add_argument("data")
+    a.add_argument("--out", default="models/latest")
+    a.add_argument("--epochs", type=int, default=12)
+    a.add_argument("--batch", type=int, default=1024)
+    a.add_argument("--lr", type=float, default=1e-3)
+    a.add_argument("--weight-decay", type=float, default=0.01)
+    a.add_argument("--d", type=int, default=256)
+    a.add_argument("--layers", type=int, default=4)
+    a.add_argument("--heads", type=int, default=8)
+    a.add_argument("--dropout", type=float, default=0.1)
+    a.add_argument("--id-dropout", type=float, default=0.1)
+    a.add_argument("--loser-weight", type=float, default=0.5)
+    a.add_argument("--value-weight", type=float, default=1.0)
+    a.add_argument("--min-rating", type=int, default=0, help="train only on games rated at least this (unrated games have 0)")
+    a.add_argument("--max-rows", type=int, default=0, help="use only the first N positions (quick tests)")
+    a.add_argument("--device", default="auto")
+    a.add_argument("--seed", type=int, default=1)
+    return a.parse_args()
+
+
+class Data:
+    """The dataset as tensors on the training device; batches are index lookups."""
+
+    def __init__(self, d, device):
+        self.ints = torch.from_numpy(d.ints).to(device)
+        self.floats = torch.from_numpy(d.floats).to(device)  # int8, scaled per batch
+        self.labels = torch.from_numpy(d.labels.astype(np.int64)).to(device)
+
+    def batch(self, idx):
+        return self.ints[idx], self.floats[idx].float() / 127, self.labels[idx]
+
+
+def losses(model, ints, floats, labels, loser_weight, can_mega_col):
+    out = model(ints, floats)
+    result = labels[:, 6]
+    value = F.binary_cross_entropy_with_logits(out["value"].float(), (result > 0).float())
+    w_row = torch.where(result > 0, 1.0, loser_weight)
+    B = ints.shape[0]
+    ar = torch.arange(B, device=ints.device)
+    act_l, tgt_l, mega_l = [], [], []
+    act_w, tgt_w, mega_w = [], [], []
+    stats = {"labelled": 0, "masked": 0}
+    for s in (0, 1):
+        a = labels[:, 3 * s]
+        t = labels[:, 3 * s + 1]
+        mega = labels[:, 3 * s + 2]
+        has = (a >= 0) & out["own_exists"][:, s]
+        legal_at = out["legal"][ar, s, a.clamp(min=0)]
+        stats["labelled"] += int(has.sum())
+        stats["masked"] += int((has & ~legal_at).sum())  # labelled choice the mask calls illegal (should be ~0)
+        ok = has & legal_at
+        if ok.any():
+            act_l.append(F.cross_entropy(out["action"][ok, s].float(), a[ok], reduction="none"))
+            act_w.append(w_row[ok])
+        mv = ok & (a < 4)
+        tk = mv & (t >= 0)
+        if tk.any():
+            tl = out["target"][ar[tk], s, a[tk]].float()
+            tgt_l.append(F.cross_entropy(tl, t[tk], reduction="none"))
+            tgt_w.append(w_row[tk])
+        own = out["own_idx"][:, s]
+        nmf = model.n_mon_floats
+        can = floats[:, : 12 * nmf].reshape(B, 12, nmf)[ar, own, can_mega_col] > 0
+        mk = mv & can
+        if mk.any():
+            mega_l.append(F.binary_cross_entropy_with_logits(out["mega"][mk, s].float(), mega[mk].float(), reduction="none"))
+            mega_w.append(w_row[mk])
+    wmean = lambda ls, ws: (torch.cat(ls) * torch.cat(ws)).sum() / torch.cat(ws).sum() if ls else torch.zeros((), device=ints.device)
+    return {"value": value, "action": wmean(act_l, act_w), "target": wmean(tgt_l, tgt_w), "mega": wmean(mega_l, mega_w)}, stats, out
+
+
+def active_index(ints):
+    """(rows, 2) index of the deciding player's Pokémon in slot a/b, -1 if none."""
+    pos = ints[:, :6, 8]
+    out = np.full((len(ints), 2), -1)
+    for s in (0, 1):
+        hit = pos == 2 + s
+        out[hit.any(1), s] = hit.argmax(1)[hit.any(1)]
+    return out
+
+
+def frequent_table(ints, labels):
+    """Counts of (species, move id or -1 for a switch) over labelled training slots."""
+    act = active_index(ints)
+    keys = []
+    for s in (0, 1):
+        a = labels[:, 3 * s].astype(np.int64)
+        ok = (a >= 0) & (act[:, s] >= 0)
+        rows = np.nonzero(ok)[0]
+        sp = ints[rows, act[rows, s], 0].astype(np.int64)
+        mv = np.where(a[rows] < 4, ints[rows, act[rows, s], 3 + np.minimum(a[rows], 3)], -1).astype(np.int64)
+        keys.append(sp * 100000 + mv + 1)
+    k, c = np.unique(np.concatenate(keys), return_counts=True)
+    return dict(zip(k.tolist(), c.tolist()))
+
+
+@torch.no_grad()
+def evaluate(model, data, rows, d, freq, can_mega_col, loser_weight, winners_only, batch=4096):
+    model.eval()
+    m = {"positions": 0, "value_bce": 0.0, "value_acc": 0.0, "brier": 0.0, "slots": 0, "exact": 0.0, "action": 0.0, "full": 0.0,
+         "random_action": 0.0, "random_full": 0.0, "frequent_action": 0.0, "loss_action": 0.0, "n_loss": 0}
+    for i in range(0, len(rows), batch):
+        idx = torch.from_numpy(rows[i:i + batch]).to(data.ints.device)
+        ints, floats, labels = data.batch(idx)
+        l, _, out = losses(model, ints, floats, labels, loser_weight, can_mega_col)
+        n = len(idx)
+        p = torch.sigmoid(out["value"].float())
+        y = (labels[:, 6] > 0).float()
+        m["positions"] += n
+        m["value_bce"] += float(F.binary_cross_entropy(p, y, reduction="sum"))
+        m["value_acc"] += float(((p > 0.5).float() == y).sum())
+        m["brier"] += float(((p - y) ** 2).sum())
+        m["loss_action"] += float(l["action"]) * n
+        m["n_loss"] += n
+        np_ints = ints.cpu().numpy()
+        legal = out["legal"].cpu().numpy()
+        pred = out["action"].argmax(-1).cpu().numpy()
+        tgt_pred = out["target"].argmax(-1).cpu().numpy()  # (B, 2, 4)
+        lab = labels.cpu().numpy()
+        act = out["own_idx"].cpu().numpy()
+        exists = out["own_exists"].cpu().numpy()
+        for s in (0, 1):
+            a, t = lab[:, 3 * s], lab[:, 3 * s + 1]
+            ok = (a >= 0) & exists[:, s] & legal[np.arange(n), s, np.maximum(a, 0)]
+            if winners_only:
+                ok &= lab[:, 6] > 0
+            for r in np.nonzero(ok)[0]:
+                pr, la = pred[r, s], a[r]
+                m["slots"] += 1
+                same_kind = (pr >= 4) == (la >= 4)
+                m["exact"] += pr == la
+                m["action"] += (pr == la) or (pr >= 4 and la >= 4)
+                full = pr == la and (la >= 4 or t[r] <= 0 or tgt_pred[r, s, la] == t[r])
+                m["full"] += full
+                lg = np.nonzero(legal[r, s])[0]
+                m["random_action"] += ((lg == la) | ((lg >= 4) & (la >= 4))).sum() / len(lg)
+                m["random_full"] += 1 / len(lg) * (1 if (la >= 4 or t[r] <= 0) else 1 / 3)
+                # Most frequent: the legal option this species picks most in training (any switch = one option).
+                sp = int(np_ints[r, act[r, s], 0])
+                def score(o):
+                    mid = -1 if o >= 4 else int(np_ints[r, act[r, s], 3 + o])
+                    return freq.get(sp * 100000 + mid + 1, 0)
+                best = max(lg, key=score)
+                m["frequent_action"] += (best == la) or (best >= 4 and la >= 4)
+                del same_kind
+    model.train()
+    P, S = max(1, m["positions"]), max(1, m["slots"])
+    return {
+        "positions": m["positions"], "choices": m["slots"],
+        "value_bce": m["value_bce"] / P, "value_accuracy": m["value_acc"] / P, "value_brier": m["brier"] / P,
+        "action_loss": m["loss_action"] / max(1, m["n_loss"]),
+        "action": m["action"] / S, "exact": m["exact"] / S, "full": m["full"] / S,
+        "random_action": m["random_action"] / S, "random_full": m["random_full"] / S, "frequent_action": m["frequent_action"] / S,
+    }
+
+
+def main():
+    args = parse()
+    torch.manual_seed(args.seed)
+    np.random.seed(args.seed)
+    device = ("cuda" if torch.cuda.is_available() else "cpu") if args.device == "auto" else args.device
+    d = load_dataset(args.data, raw=True)
+    if args.max_rows:
+        for k in ("ints", "floats", "labels", "meta"):
+            setattr(d, k, getattr(d, k)[: args.max_rows])
+    props = load_properties(args.data)
+    layout = d.layout
+    can_mega_col = layout["mon_floats"].index("can_mega")
+
+    held = d.meta[:, 4] == 1
+    val = ~held & (d.meta[:, 0] % 50 == 7)
+    train = ~held & ~val
+    if args.min_rating:
+        train &= d.meta[:, 3] >= args.min_rating
+    train_rows, val_rows, test_rows = (np.nonzero(x)[0] for x in (train, val, held))
+    print(f"{len(d.labels)} positions: {len(train_rows)} train, {len(val_rows)} validation, {len(test_rows)} held out; device {device}")
+
+    data = Data(d, device)
+    freq = frequent_table(d.ints[train_rows], d.labels[train_rows])
+    model = Net(layout, props, d=args.d, layers=args.layers, heads=args.heads, dropout=args.dropout, id_dropout=args.id_dropout).to(device)
+    print(f"model: {sum(p.numel() for p in model.parameters()) / 1e6:.1f}M parameters")
+    opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
+    steps_per_epoch = max(1, math.ceil(len(train_rows) / args.batch))
+    total = steps_per_epoch * args.epochs
+    warmup = max(1, total // 50)
+    sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: min(1, (s + 1) / warmup) * 0.5 * (1 + math.cos(math.pi * min(1, s / total))))
+    amp = device == "cuda"
+    os.makedirs(args.out, exist_ok=True)
+    best, history = float("inf"), []
+    started = time.time()
+    for epoch in range(1, args.epochs + 1):
+        perm = torch.from_numpy(np.random.permutation(train_rows)).to(device)
+        sums, masked, labelled = {"value": 0.0, "action": 0.0, "target": 0.0, "mega": 0.0}, 0, 0
+        t0 = time.time()
+        for step in range(steps_per_epoch):
+            idx = perm[step * args.batch:(step + 1) * args.batch]
+            ints, floats, labels = data.batch(idx)
+            with torch.autocast(device_type="cuda", dtype=torch.bfloat16, enabled=amp):
+                l, st, _ = losses(model, ints, floats, labels, args.loser_weight, can_mega_col)
+            loss = args.value_weight * l["value"] + l["action"] + 0.5 * l["target"] + 0.2 * l["mega"]
+            opt.zero_grad(set_to_none=True)
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            opt.step()
+            sched.step()
+            for k in sums:
+                sums[k] += float(l[k].detach())
+            masked += st["masked"]
+            labelled += st["labelled"]
+        v = evaluate(model, data, val_rows, d, freq, can_mega_col, args.loser_weight, winners_only=False)
+        score = v["value_bce"] + v["action_loss"]
+        tr = {k: x / steps_per_epoch for k, x in sums.items()}
+        history.append({"epoch": epoch, "train": tr, "validation": v, "seconds": time.time() - t0})
+        mark = ""
+        if score < best:
+            best = score
+            save(os.path.join(args.out, "model.pt"), model, {"epoch": epoch, "layout_version": layout["version"], "args": vars(args)})
+            mark = "  (best so far, saved)"
+        print(f"epoch {epoch}: train value {tr['value']:.3f} action {tr['action']:.3f} | validation value {v['value_bce']:.3f} "
+              f"(acc {v['value_accuracy']:.1%}) action {v['action_loss']:.3f} (top-1 {v['exact']:.1%}) "
+              f"[{time.time() - t0:.0f} s]{mark}")
+        if epoch == 1 and labelled:
+            note = "  <- should be near 0: check the featurizer" if masked / labelled > 0.01 else ""
+            print(f"  labelled choices the network's legality mask rules out: {masked / labelled:.2%}{note}")
+
+    ck = torch.load(os.path.join(args.out, "model.pt"), map_location=device, weights_only=False)
+    model.load_state_dict(ck["state"])
+    test_win = evaluate(model, data, test_rows, d, freq, can_mega_col, args.loser_weight, winners_only=True)
+    test_all = evaluate(model, data, test_rows, d, freq, can_mega_col, args.loser_weight, winners_only=False)
+    print(f"\nheld out ({test_win['positions']} positions, best epoch {ck['epoch']}, {time.time() - started:.0f} s total)")
+    print(f"  who wins: accuracy {test_all['value_accuracy']:.1%}, log loss {test_all['value_bce']:.3f}, Brier {test_all['value_brier']:.3f}")
+    print(f"  winners' choices ({test_win['choices']}):  {'action':>8} {'full':>8}")
+    print(f"    network            {test_win['action']:>8.1%} {test_win['full']:>8.1%}")
+    print(f"    most frequent move {test_win['frequent_action']:>8.1%}")
+    print(f"    random             {test_win['random_action']:>8.1%} {test_win['random_full']:>8.1%}")
+    json.dump({"held_out_winners": test_win, "held_out_all": test_all, "history": history, "args": vars(args)},
+              open(os.path.join(args.out, "metrics.json"), "w"), indent=1)
+    print(f"saved {os.path.join(args.out, 'model.pt')} and metrics.json")
+
+
+if __name__ == "__main__":
+    main()

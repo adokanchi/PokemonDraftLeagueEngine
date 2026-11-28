@@ -3,7 +3,7 @@
     from dataset import load
     d = load("data/features/gen9championsvgc2026regmc")
     d.ints      # (rows, 12, 9) int16: species, item, ability, move1-4, status, position per token
-    d.floats    # (rows, 12 * mon floats + global floats) float32 in [-1, 1]
+    d.floats    # (rows, 12 * mon floats + global floats) float32 in [-1, 1] (int8, value * 127, with raw=True)
     d.mon_floats(), d.global_floats()
     d.labels    # (rows, 7) int8: action_a, target_a, mega_a, action_b, target_b, mega_b, result
     d.meta      # (rows, 5) int32: game, turn, side, rating, held_out
@@ -49,7 +49,7 @@ class Dataset:
         v, L = self.vocab, self.layout
         names = lambda kind, ids: [v[kind][i] or "-" for i in ids]
         out = [f"game {self.games[self.meta[row, 0]]} turn {self.meta[row, 1]} side p{self.meta[row, 2] + 1} result {self.labels[row, 6]:+d}"]
-        mf = self.mon_floats()[row]
+        mf = self.mon_floats()[row] / (127 if self.floats.dtype == np.int8 else 1)
         for t in range(L["tokens"]):
             sp, item, ab, *moves, status, pos = self.ints[row, t]
             if sp == 0:
@@ -72,7 +72,8 @@ class Dataset:
         return "\n".join(out)
 
 
-def load(path):
+def load(path, raw=False):
+    """raw: keep floats as stored (int8, value * 127) to save memory; divide by 127 when using them."""
     layout = json.load(open(os.path.join(path, "layout.json")))
     vocab = json.load(open(os.path.join(path, "vocab.json")))
     games = open(os.path.join(path, "games.txt")).read().split()
@@ -86,7 +87,8 @@ def load(path):
         parts["labels"].append(f("labels", "i8").reshape(-1, len(layout["labels"])))
         parts["meta"].append(f("meta", "i32").reshape(-1, len(layout["meta"])))
     cat = {k: np.concatenate(v) for k, v in parts.items()}
-    return Dataset(layout, vocab, games, cat["ints"], cat["floats"].astype(np.float32) / 127, cat["labels"], cat["meta"])
+    floats = cat["floats"] if raw else cat["floats"].astype(np.float32) / 127
+    return Dataset(layout, vocab, games, cat["ints"], floats, cat["labels"], cat["meta"])
 
 
 if __name__ == "__main__":
