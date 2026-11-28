@@ -42,6 +42,8 @@ interface Facts {
 	moves: Set<string>;
 	ability?: string;
 	item?: string;
+	/** Used two different moves in one stint with its own item: not a Choice item. */
+	notChoice?: boolean;
 }
 
 /** A hit that tells us something about one of their Pokémon's set. */
@@ -108,7 +110,7 @@ export class OpponentModel {
 		this.illusion = new IllusionTracker({
 			side: opts.side, format: this.format, prior: this.prior, ownTeam: opts.ownTeam,
 			knowledge: opts.knowledge, megaStones: opts.megaStones,
-			onReveal: (e, slot, pZ) => this.onReveal(e.mon, e.type, e.type === 'ability' ? e.ability : e.type === 'item' ? e.item : e.move, pZ),
+			onReveal: (e, slot, pZ) => this.onReveal(e.mon, e.type, e.type === 'ability' ? e.ability : e.type === 'item' ? e.item : e.type === 'move' ? e.move : 'yes', pZ),
 		});
 		this.recorder = new HitRecorder(() => this.state, hit => this.onHit(hit));
 		if (opts.ownTeam.some(s => /^Zoroark/.test(s.species))) {
@@ -269,7 +271,7 @@ export class OpponentModel {
 
 	// ---- hard facts --------------------------------------------------------------------------------
 
-	private onReveal(mon: MonState, type: 'ability' | 'item' | 'move', value: string, pZ: number) {
+	private onReveal(mon: MonState, type: 'ability' | 'item' | 'move' | 'notchoice', value: string, pZ: number) {
 		let species: string | undefined;
 		const zoroark = this.illusion.report().zoroark;
 		if (pZ <= CLEAR) species = this.teamForme(mon.teamSpecies);
@@ -279,6 +281,7 @@ export class OpponentModel {
 		const dex = this.format.dex;
 		let changed = false;
 		if (type === 'move' && !f.moves.has(value) && f.moves.size < 4) { f.moves.add(value); changed = true; }
+		if (type === 'notchoice' && !f.notChoice) { f.notChoice = true; changed = !f.item; }
 		if (type === 'ability' && !f.ability && !mon.megaEvolved && !mon.abilityChanged && dex.species.get(species).abilities) {
 			const legal = Object.values(dex.species.get(species).abilities).map(a => toID(a as string));
 			if (legal.includes(value)) { f.ability = value; changed = true; }
@@ -398,15 +401,17 @@ export class OpponentModel {
 		const taken = this.takenItems(species);
 		const stone = this.opts.megaStones?.[species];
 		let item = f.item ?? (stone ? toID(stone) : toID(base.item));
-		if (!f.item && !stone && (taken.has(item) || dex.items.get(item).megaStone)) {
-			const options = [...this.prior.itemProbs(species)].filter(([i]) => !taken.has(i) && !dex.items.get(i).megaStone);
+		const ability = f.ability ?? toID(base.ability);
+		// Klutz ignores the item, so a Choice item wouldn't have locked it.
+		const ruledOut = (i: string) => taken.has(i) || !!dex.items.get(i).megaStone || (!!f.notChoice && ability !== 'klutz' && !!dex.items.get(i).isChoice);
+		if (!f.item && !stone && ruledOut(item)) {
+			const options = [...this.prior.itemProbs(species)].filter(([i]) => !ruledOut(i));
 			let r = this.rng() * options.reduce((s, [, p]) => s + p, 0);
 			item = options.find(([, p]) => (r -= p) <= 0)?.[0] ?? '';
 		}
 		const known = [...f.moves];
 		const moves = [...known];
 		for (const m of base.moves.map(toID)) if (moves.length < 4 && !moves.includes(m)) moves.push(m);
-		const ability = f.ability ?? toID(base.ability);
 		const set: PokemonSet = { ...base, name: species, species, item, ability, moves, level: 50, ivs: { hp: 31, atk: 31, def: 31, spa: 31, spd: 31, spe: 31 } } as PokemonSet;
 		const spread = this.spreadFor(set, species);
 		set.nature = spread.nature;
