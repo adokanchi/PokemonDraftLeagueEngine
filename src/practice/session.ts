@@ -134,10 +134,10 @@ export class BattleSession {
 		}
 		if (picks.length !== 4) {
 			try {
-				const res = previewFromLog({ lines: this.lines, me: this.me, team: this.opts.team, knowledge: this.opts.knowledge, megaStones: this.opts.megaStones, prior: this.opts.prior, seed: Math.floor(this.rng() * 1e6) });
+				const res = previewFromLog({ lines: this.lines, me: this.me, team: this.opts.team, knowledge: this.opts.knowledge, megaStones: this.opts.megaStones, prior: this.opts.prior, seed: Math.floor(this.rng() * 1e6), net: this.opts.solve?.net });
 				picks = res.pick.map(i => party.findIndex(p => this.setFor(p) === this.opts.team[i]) + 1);
 				const like = res.theirLikely[0];
-				if (like) this.opts.note?.(`expecting them to bring ${like.order.map(j => res.theirSpecies[j]).join(', ')} (${(100 * like.p).toFixed(0)}%)`);
+				if (like) this.opts.note?.(`expecting them to ${like.order.length === 2 ? 'lead' : 'bring'} ${like.order.map(j => res.theirSpecies[j]).join(', ')} (${(100 * like.p).toFixed(0)}%)`);
 			} catch (e) {
 				this.opts.note?.(`preview solver failed (${(e as Error).message}); picking at random`);
 			}

@@ -62,6 +62,8 @@ from your main Showdown account, so import them there once.
 | `npm run featurize` | Build the neural network training data from saved replays into `data/features/<format>/` (read it with `python python/dataset.py DIR`) |
 | `npm run check-net -- models/v1 DATA_DIR` | Check an exported network runs in the engine with the same outputs as in Python, and time it |
 | `npm run arena -- 40 --vs self --net models/v1` | The search using the network (its P(win) for positions, its policy to pick the options searched) against the hand-written search; `--policy` plays the network's own choice with no search; `--value`/`--prune net\|heuristic\|search` pick the parts; `--vs-net` etc. for the opponent |
+| `npm run preview-bench -- --net models/v1` | Team preview on held-out replays: how often the network, the preview solver, species lead rates and random put the leads players chose on top |
+| `npm run arena -- 100 --vs self --teams replays --preview net --preview-net models/v1` | Network team preview against the preview solver (same turn search on both sides) |
 | `npm run replay-bench -- --net models/v1` | The benchmark with the network in the search, plus a row for the network's own choice |
 | `npm run server` | Local Showdown server on port 8000 (no passwords), for practice games |
 | `npm run practice -- --team their-team.txt` | The engine as a Showdown bot ("EngineBot") that accepts challenges on the local server; see above |

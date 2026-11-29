@@ -11,7 +11,8 @@
  *   --team FILE           the engine's six, in Showdown export format (required)
  *   --name NAME           its user name (default EngineBot)
  *   --server HOST:PORT    default localhost:8000
- *   --bring "A,B,C,D"     always bring these four in this order (leads first); default: a random pick
+ *   --bring "A,B,C,D"     always bring these four in this order (leads first); default: the preview solver
+ *   --net DIR             use a trained network (models/v1) for team preview and in the search
  *   --their-roster FILE[:KEY]  your drafted roster (marks your Megas for it)
  *   --threads N           worker threads for its search (default: all hardware threads but one)
  *   --samples N --keep N  search size (default 6 and 12, as in advise)
@@ -49,7 +50,8 @@ const name = opt('name') ?? 'EngineBot';
 const client = new PracticeClient({
 	server: opt('server') ?? 'localhost:8000', name, team, formats: [format.formatId], megaStones,
 	bring: opt('bring')?.split(',').map(s => s.trim()),
-	solve: { samples: Number(opt('samples') ?? 6), keep: Number(opt('keep') ?? 12) },
+	// --net DIR: the trained network for team preview and in the search (--value/--prune to choose parts).
+	solve: { samples: Number(opt('samples') ?? 6), keep: Number(opt('keep') ?? 12), net: opt('net'), value: opt('value') as 'net' | 'heuristic' | undefined, prune: opt('prune') as 'net' | 'search' | undefined },
 	pool, challenge: opt('challenge'),
 });
 await client.connect();

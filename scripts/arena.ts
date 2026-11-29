@@ -14,7 +14,10 @@
  *   npm run arena -- 20 --vs greedy     # against a one-turn-greedy bot that can see your sets (cheats)
  *   npm run arena -- 40 --jobs 8        # play 8 games at a time on worker threads (default: all threads but one)
  *   npm run arena -- 40 --vs self --vs-preview random   # the solver against itself with random team preview
- *   --preview random|solver             # the solver bot's own team preview (default solver)
+ *   --preview random|solver|net         # the solver bot's own team preview (default solver); net uses
+ *                                       # --preview-net DIR (default --net)
+ *   --vs-preview ..., --vs-preview-net  # the same for the opponent with --vs self (default --vs-net, then --preview-net, --net)
+ *   npm run arena -- 100 --vs self --teams replays --preview net --preview-net models/v1   # network preview vs solver preview
  *   --replacements search|healthiest    # after a faint: search each replacement, or the healthiest (default)
  *   --vs-replacements search|healthiest # the same for the opponent with --vs self
  */
@@ -35,6 +38,8 @@ const vs = (args.includes('--vs') ? args[args.indexOf('--vs') + 1] : 'random') a
 const strOpt = (name: string) => { const i = args.indexOf(`--${name}`); return i >= 0 ? args[i + 1] : undefined; };
 const preview = strOpt('preview') as ArenaGame['preview'];
 const vsPreview = strOpt('vs-preview') as ArenaGame['vsPreview'];
+const previewNet = strOpt('preview-net') ?? strOpt('net');
+const vsPreviewNet = strOpt('vs-preview-net') ?? strOpt('vs-net') ?? strOpt('preview-net') ?? strOpt('net');
 const vsReplacements = strOpt('vs-replacements') as ArenaGame['vsReplacements'];
 const replacements = strOpt('replacements') as ArenaGame['replacements'];
 const jobs = Math.max(1, Math.min(games, opt('jobs', defaultThreads())));
@@ -48,7 +53,8 @@ const vsSolve = { ...base, ...netOpts('vs-') };
 const mode = args.includes('--policy') ? 'policy' as const : undefined;
 const vsMode = args.includes('--vs-policy') ? 'policy' as const : undefined;
 const describe = (s: typeof solve, m?: string) => !('net' in s) || !s.net ? 'hand-written search' : m === 'policy' ? `network policy (${s.net})` : `search with network ${[s.value !== 'heuristic' && 'value', s.prune !== 'search' && 'pruning'].filter(Boolean).join(' + ')} (${s.net})`;
-console.log(`Bot: ${describe(solve, mode)}; opponent: ${vs === 'self' ? describe(vsSolve, vsMode) : vs}`);
+const previewName = (p?: string, n?: string) => (p === 'net' ? `network preview (${n})` : p === 'random' ? 'random preview' : 'solver preview');
+console.log(`Bot: ${describe(solve, mode)}, ${previewName(preview, previewNet)}; opponent: ${vs === 'self' ? `${describe(vsSolve, vsMode)}, ${previewName(vsPreview, vsPreviewNet)}` : vs}`);
 
 // Real teams: pairs from held-out replays (never trained on), each played from both sides.
 let teamPairs: [PokemonSet[], PokemonSet[]][] | undefined;
@@ -81,7 +87,7 @@ const report = (r: ArenaResult) => {
 };
 
 if (jobs === 1) {
-	for (let g = 0; g < games; g++) report(playArenaGame({ game: g, vs, solve, preview, vsPreview, vsReplacements, replacements, vsSolve, mode, vsMode, teams: teamsFor(g) }));
+	for (let g = 0; g < games; g++) report(playArenaGame({ game: g, vs, solve, preview, vsPreview, vsReplacements, replacements, vsSolve, mode, vsMode, teams: teamsFor(g), previewNet, vsPreviewNet }));
 } else {
 	console.log(`Playing ${games} games, ${jobs} at a time...`);
 	let next = 0;
@@ -90,7 +96,7 @@ if (jobs === 1) {
 		const feed = () => {
 			if (next >= games) { void w.terminate().then(() => resolve()); return; }
 			const g = next++;
-			w.postMessage({ game: g, vs, solve, preview, vsPreview, vsReplacements, replacements, vsSolve, mode, vsMode, teams: teamsFor(g) } satisfies ArenaGame);
+			w.postMessage({ game: g, vs, solve, preview, vsPreview, vsReplacements, replacements, vsSolve, mode, vsMode, teams: teamsFor(g), previewNet, vsPreviewNet } satisfies ArenaGame);
 		};
 		w.on('message', (m: ArenaResult | 'ready') => { if (m !== 'ready') report(m); feed(); });
 		w.on('error', reject);
