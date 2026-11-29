@@ -77,12 +77,30 @@ export function customRules(log: string | string[]): string[] {
 	return [];
 }
 
+/** Custom rules that leave a game a game of the format (for our purposes). */
+const HARMLESS_RULES = new Set([
+	'bestof', // Bo3/Bo5 wrapper
+	'ohkoclause', 'evasionmovesclause', 'evasionclause', 'evasionabilitiesclause', 'evasionitemsclause',
+	'gravitysleepclause', 'endlessbattleclause', // only restrict choices / end loops
+]);
+
 /**
- * Whether the game's custom rules change what's legal or how it plays (unbanned Pokémon, relaxed
- * move legality...), so it isn't a game of the format. Best-of-N alone doesn't count.
+ * Whether the game's custom rules change what's legal or how it plays, so it isn't a game of the
+ * format. Rule names are compared the way Showdown does (case and spaces ignored: "Best of = 3" is
+ * "bestof=3"). Kept: Best Of, timer rules, removing Open Team Sheets (closed sheets, as our games),
+ * bans ("-Thing": they only restrict choices) and clauses that only restrict choices. Anything else
+ * (unbans, removed legality checks, forced open sheets, other mods, unknown rules) changes it.
  */
 export function changesFormat(log: string | string[]): boolean {
-	return customRules(log).some(r => !/^bestof\s*=\s*\d+$/i.test(r));
+	return customRules(log).some(rule => {
+		const r = rule.trim();
+		if (r.startsWith('-')) return false;
+		const removed = /^!+/.test(r);
+		const id = r.replace(/^[!^]+/, '').split('=')[0]!.toLowerCase().replace(/[^a-z0-9]/g, '');
+		if (HARMLESS_RULES.has(id) || id.startsWith('timer')) return false;
+		if (removed && id === 'openteamsheets') return false;
+		return true;
+	});
 }
 
 export class ReplayClient {
