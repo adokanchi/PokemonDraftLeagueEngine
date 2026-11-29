@@ -24,7 +24,7 @@ import { defaultThreads } from '../src/engine/pool.js';
 import type { ArenaGame, ArenaResult } from '../src/engine/arena.js';
 import { REPLAY_DIR, ReplayStore } from '../src/data/replays.js';
 import { loadPrior } from '../src/data/priors.js';
-import { teamPairsFromReplays } from '../src/data/teams.js';
+import { teamPairs } from '../src/data/teams.js';
 import { resolveFormat } from '../src/config.js';
 import type { PokemonSet } from '../src/showdown.js';
 
@@ -42,15 +42,23 @@ const seed = num('seed', Date.now() % 100000);
 const format = resolveFormat().formatId;
 const out = new ReplayStore(strOpt('out') ?? join(process.cwd(), 'data', 'selfplay'));
 
-let pairs: [PokemonSet[], PokemonSet[]][] | undefined;
-if ((strOpt('teams') ?? 'replays') === 'replays') {
-	const replays = new ReplayStore(strOpt('dir') ?? REPLAY_DIR);
-	// A fresh slice of training replays per run seed; held-out teams stay unseen for the arena.
-	pairs = teamPairsFromReplays(replays, { heldOut: false, count: Math.ceil(games / 2), seed, prior: loadPrior() });
-	if (!pairs.length) { console.log('No replay teams found; use --teams random or npm run fetch-replays'); process.exit(1); }
-}
+// Team pairs from training replays (held-out teams stay unseen for the arena), a fresh order per
+// run seed, prepared as games need them; each pair is played from both sides.
+const useReplays = (strOpt('teams') ?? 'replays') === 'replays';
+const pairSource = useReplays ? teamPairs(new ReplayStore(strOpt('dir') ?? REPLAY_DIR), { heldOut: false, seed, prior: loadPrior() }) : undefined;
+let currentPair: [PokemonSet[], PokemonSet[]] | undefined;
+const teamsFor = (g: number) => {
+	if (!pairSource) return undefined;
+	if (g % 2 === 0 || !currentPair) {
+		const next = pairSource.next();
+		if (next.done) { console.log('No usable replay teams found; use --teams random or npm run fetch-replays'); process.exit(1); }
+		currentPair = next.value;
+	}
+	return currentPair;
+};
 console.log(`Self-play: ${games} games, ${jobs} at a time, ${net ? `search with network ${net} (value ${solve.value}, pruning ${solve.prune})` : 'hand-written search'}; `
-	+ `${pairs ? `${pairs.length} team pairs from training replays, each played from both sides` : 'random teams'} → ${join(strOpt('out') ?? 'data/selfplay', format)}`);
+	+ `${useReplays ? 'teams from training replays, each pair played from both sides' : 'random teams'} → ${join(strOpt('out') ?? 'data/selfplay', format)}`);
+console.log('Starting games (the first progress line comes after 20 finish, about a minute)...');
 
 const t0 = Date.now();
 let done = 0, saved = 0, turns = 0;
@@ -76,7 +84,7 @@ await Promise.all(Array.from({ length: jobs }, () => new Promise<void>((resolve,
 		if (next >= games) { void w.terminate().then(() => resolve()); return; }
 		const g = next++;
 		pending.set(base + g, g);
-		w.postMessage({ game: base + g, vs: 'self', solve, vsSolve: solve, record: true, teams: pairs?.[Math.floor(g / 2) % pairs.length] } satisfies ArenaGame);
+		w.postMessage({ game: base + g, vs: 'self', solve, vsSolve: solve, record: true, teams: teamsFor(g) } satisfies ArenaGame);
 	};
 	w.on('message', (m: ArenaResult | 'ready') => { if (m !== 'ready') save(pending.get(m.game) ?? m.game, m); feed(); });
 	w.on('error', reject);
