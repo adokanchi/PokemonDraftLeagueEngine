@@ -5,7 +5,8 @@
     python python/train.py REPLAYS_DIR SELFPLAY_DIR --out models/v3     # several datasets together
 
 Splits: held-out games (meta held_out, about 1 in 20) are only used for the final report; 2% of
-the remaining games are a validation set that picks the best epoch.
+the remaining games are a validation set that picks the best epoch (--select: by both losses,
+the move choice only, or who-wins only).
 
 Losses: value (who wins, every position), action (each labelled Pokémon's move or switch-in),
 target (for moves, when the log showed it), Mega. The loser's choices count --loser-weight as
@@ -46,7 +47,11 @@ def parse():
     a.add_argument("--dropout", type=float, default=0.1)
     a.add_argument("--id-dropout", type=float, default=0.1)
     a.add_argument("--loser-weight", type=float, default=0.5)
-    a.add_argument("--value-weight", type=float, default=1.0)
+    a.add_argument("--value-weight", type=float, default=1.0,
+                   help="weight of the who-wins loss; lower (e.g. 0.3) slows it memorising games")
+    a.add_argument("--select", choices=["both", "action", "value"], default="both",
+                   help="which validation loss picks the saved epoch: both summed, the move choice only "
+                        "(for --value heuristic / pruning), or who-wins only")
     a.add_argument("--min-rating", type=int, default=0, help="train only on games rated at least this (unrated games have 0)")
     a.add_argument("--max-rows", type=int, default=0, help="use only the first N positions (quick tests)")
     a.add_argument("--device", default="auto")
@@ -271,7 +276,7 @@ def main():
             masked += st["masked"]
             labelled += st["labelled"]
         v = evaluate(model, data, val_rows, d, freq, can_mega_col, args.loser_weight, winners_only=False)
-        score = v["value_bce"] + v["action_loss"]
+        score = {"both": v["value_bce"] + v["action_loss"], "action": v["action_loss"], "value": v["value_bce"]}[args.select]
         tr = {k: x / steps_per_epoch for k, x in sums.items()}
         history.append({"epoch": epoch, "train": tr, "validation": v, "seconds": time.time() - t0})
         mark = ""
