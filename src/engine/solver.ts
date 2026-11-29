@@ -18,7 +18,8 @@ import type { KnownBattleState, SideId } from '../state/types.js';
 import { reconstructBattle, withZoroarkAs } from './reconstruct.js';
 import { evaluate } from './evaluate.js';
 import type { OpponentModel } from '../belief/sets.js';
-import { leafValues, megaStonesOf, policyScores, type NetSide } from '../nn/evaluator.js';
+import { choiceLogProbs, features, leafState, leafValues, megaStonesOf, policyScores, type NetSide } from '../nn/evaluator.js';
+import { getNet } from '../nn/sync-net.js';
 
 export interface SolveOptions {
 	/** Opponent-team guesses. */
@@ -38,6 +39,12 @@ export interface SolveOptions {
 	value?: 'net' | 'heuristic';
 	/** Pick the options searched by the network's policy, or by simulating against a few replies (default: net if given). */
 	prune?: 'net' | 'search';
+	/**
+	 * After each simulated turn, play this many more turns with the network's likeliest choice
+	 * for both sides before scoring (needs net; default 2 with a net, else 0). A one-turn search
+	 * can't see that Protect only delays a KO; a short policy rollout lets the KO land.
+	 */
+	rollout?: number;
 }
 
 export interface OptionResult {
@@ -241,6 +248,8 @@ export interface Determinization {
 	seed: number;
 	/** Score cells with this network (model directory) instead of the hand-written evaluator. */
 	net?: { dir: string; own: NetSide };
+	/** Play this many turns with the network's policy (model directory) after the searched turn. */
+	rollout?: { dir: string; own: NetSide; turns: number };
 }
 
 /** Simulate cells: in-process, or spread over worker threads (see pool.ts). Results in order. */
@@ -253,19 +262,79 @@ export function runCell(battles: Battle[], me: SideIndex, cell: Cell): number {
 
 /** Score a batch of cells: with the network if the guesses carry one (batched), else one by one. */
 export function runCells(battles: Battle[], me: SideIndex, cells: Cell[], dets?: Determinization[]): number[] {
-	const net = dets?.[0]?.net;
-	if (!net) return cells.map(c => runCell(battles, me, c));
+	const net = dets?.[0]?.net, ro = dets?.[0]?.rollout;
+	if (!net && !ro) return cells.map(c => runCell(battles, me, c));
 	const meId: SideId = me === 0 ? 'p1' : 'p2', themId: SideId = me === 0 ? 'p2' : 'p1';
 	const values = new Array<number>(cells.length).fill(NaN);
 	const byGuess = new Map<number, number[]>();
 	cells.forEach((c, i) => { const l = byGuess.get(c[0]) ?? []; l.push(i); byGuess.set(c[0], l); });
 	for (const [k, idx] of byGuess) {
 		const det = dets![k]!;
-		const leaves = idx.map(i => playLeaf(battles[k]!, me, cells[i]![1], cells[i]![2]));
-		const megas = megaStonesOf({ [meId]: net.own.sets, [themId]: det.teams[themId] });
-		leafValues(net.dir, det.state, meId, net.own, megas, leaves).forEach((v, j) => { values[idx[j]!] = v; });
+		let leaves = idx.map(i => playLeaf(battles[k]!, me, cells[i]![1], cells[i]![2]));
+		if (ro) leaves = rolloutLeaves(leaves, det, me, ro);
+		if (net) {
+			const megas = megaStonesOf({ [meId]: net.own.sets, [themId]: det.teams[themId] });
+			leafValues(net.dir, det.state, meId, net.own, megas, leaves).forEach((v, j) => { values[idx[j]!] = v; });
+		} else {
+			leaves.forEach((b, j) => { values[idx[j]!] = b ? evaluate(b, me) : NaN; });
+		}
 	}
 	return values;
+}
+
+/**
+ * Advance each leaf by up to `turns` turns, both sides playing the network's likeliest choice
+ * (one batched network call per turn for all leaves). Leaves the simulator or parser can't
+ * continue become undefined (their cells are ignored, as when a turn can't be simulated).
+ */
+export function rolloutLeaves(leaves: (Battle | undefined)[], det: Determinization, me: SideIndex, ro: { dir: string; own: NetSide; turns: number }): (Battle | undefined)[] {
+	const out = [...leaves];
+	const meId: SideId = me === 0 ? 'p1' : 'p2', themId: SideId = me === 0 ? 'p2' : 'p1';
+	const sides: Record<SideId, NetSide> = {
+		[meId]: ro.own,
+		[themId]: { sets: det.teams[themId], brought: det.teams[themId].map(s => s.species) },
+	} as Record<SideId, NetSide>;
+	const megas = megaStonesOf({ [meId]: ro.own.sets, [themId]: det.teams[themId] });
+	for (let t = 0; t < ro.turns; t++) {
+		const jobs: { leaf: number; side: SideIndex; legal: string[]; f: ReturnType<typeof features> }[] = [];
+		out.forEach((b, i) => {
+			if (!b || b.ended) return;
+			try {
+				const state = leafState(det.state, b, meId);
+				for (const side of sidesNeedingChoice(b)) {
+					const legal = legalChoices(b, side);
+					if (!legal.length) continue;
+					const id: SideId = side === 0 ? 'p1' : 'p2';
+					jobs.push({ leaf: i, side, legal, f: features(state, id, sides[id], megas) });
+				}
+			} catch {
+				out[i] = undefined;
+			}
+		});
+		if (!jobs.length) break;
+		const outs = getNet(ro.dir).run(jobs.map(j => j.f));
+		const picks = new Map<number, [SideIndex, string][]>();
+		jobs.forEach((j, n) => {
+			if (!out[j.leaf]) return;
+			const scores = choiceLogProbs(outs[n]!, j.f, out[j.leaf]!, j.side, j.legal);
+			let best = 0;
+			scores.forEach((v, c) => { if (v > scores[best]!) best = c; });
+			const l = picks.get(j.leaf) ?? [];
+			l.push([j.side, j.legal[best]!]);
+			picks.set(j.leaf, l);
+		});
+		for (const [i, choices] of picks) {
+			const b = out[i]!;
+			try {
+				const turn = b.turn;
+				for (const [side, choice] of choices) if (!b.ended && !submit(b, side, choice)) throw new Error('rejected');
+				finishTurn(b, turn);
+			} catch {
+				out[i] = undefined;
+			}
+		}
+	}
+	return out;
 }
 
 /** Rebuild the battle for a determinization (same seed, same battle: worker threads rely on it). */
@@ -295,6 +364,8 @@ function prepare(input: SolveInput): Prepared {
 	const o = { samples: 6, keep: 12, perSlot: 4, replies: 4, iterations: 3000, seed: 1, net: '', ...input.options } as Required<SolveOptions>;
 	o.value ??= o.net ? 'net' : 'heuristic';
 	o.prune ??= o.net ? 'net' : 'search';
+	o.rollout ??= o.net ? 2 : 0;
+	if (o.rollout > 0 && !o.net) throw new Error('rollout needs options.net (a model directory)');
 	if ((o.value === 'net' || o.prune === 'net') && !o.net) throw new Error('value/prune "net" needs options.net (a model directory)');
 	const own: NetSide = { sets: input.fullTeam ?? input.myTeam, brought: input.brought ?? input.myTeam.map(s => s.species) };
 	const rng = makeRng(o.seed);
@@ -313,6 +384,7 @@ function prepare(input: SolveInput): Prepared {
 		}
 		const det: Determinization = { state, teams: { [input.me]: input.myTeam, [themId]: sample.sets } as Record<SideId, PokemonSet[]>, seed: o.seed * 1000 + k };
 		if (o.value === 'net') det.net = { dir: o.net, own };
+		if (o.rollout > 0) det.rollout = { dir: o.net, own, turns: o.rollout };
 		try {
 			const battle = buildDeterminization(det);
 			if (legalChoices(battle, me).length && legalChoices(battle, them).length) { dets.push(det); battles.push(battle); }

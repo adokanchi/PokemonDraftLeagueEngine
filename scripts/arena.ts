@@ -46,13 +46,13 @@ const jobs = Math.max(1, Math.min(games, opt('jobs', usesNet ? Math.max(1, Math.
 const base = { samples: opt('samples', 2), keep: opt('keep', 6), perSlot: opt('perslot', 3), replies: opt('replies', 2), iterations: 1500 };
 const netOpts = (prefix: string) => {
 	const net = strOpt(`${prefix}net`);
-	return net ? { net, value: strOpt(`${prefix}value`) as 'net' | 'heuristic' | undefined, prune: strOpt(`${prefix}prune`) as 'net' | 'search' | undefined } : {};
+	return net ? { net, value: strOpt(`${prefix}value`) as 'net' | 'heuristic' | undefined, prune: strOpt(`${prefix}prune`) as 'net' | 'search' | undefined, rollout: strOpt(`${prefix}rollout`) === undefined ? undefined : Number(strOpt(`${prefix}rollout`)) } : {};
 };
 const solve = { ...base, ...netOpts('') };
 const vsSolve = { ...base, ...netOpts('vs-') };
 const mode = args.includes('--policy') ? 'policy' as const : undefined;
 const vsMode = args.includes('--vs-policy') ? 'policy' as const : undefined;
-const describe = (s: typeof solve, m?: string) => !('net' in s) || !s.net ? 'hand-written search' : m === 'policy' ? `network policy (${s.net})` : `search with network ${[s.value !== 'heuristic' && 'value', s.prune !== 'search' && 'pruning'].filter(Boolean).join(' + ')} (${s.net})`;
+const describe = (s: typeof solve, m?: string) => !('net' in s) || !s.net ? 'hand-written search' : m === 'policy' ? `network policy (${s.net})` : `search with network ${[s.value !== 'heuristic' && 'value', s.prune !== 'search' && 'pruning'].filter(Boolean).join(' + ')}, ${s.rollout ?? 2}-turn rollouts (${s.net})`;
 const previewName = (p?: string, n?: string) => (p === 'net' ? `network preview (${n})` : p === 'random' ? 'random preview' : 'solver preview');
 console.log(`Bot: ${describe(solve, mode)}, ${previewName(preview, previewNet)}; opponent: ${vs === 'self' ? `${describe(vsSolve, vsMode)}, ${previewName(vsPreview, vsPreviewNet)}` : vs}`);
 

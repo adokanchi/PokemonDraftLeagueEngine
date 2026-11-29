@@ -8,6 +8,7 @@
  *   npm run replay-bench -- --no-usage        # uniform set priors (to compare with usage stats)
  *   npm run replay-bench -- --net models/v1   # search with the network (value + pruning), plus its own choice
  *   --value net|heuristic --prune net|search  # which parts of the search use the network
+ *   --rollout N  # turns played by the network's policy after the searched turn (default 2 with --net)
  *   --net models/v1 --policy-only --n 2000    # just the network's own choice (fast: no search)
  *
  * Options: --format F --dir REPLAYS --positions FILE --samples N --keep N --side winner|loser
@@ -55,6 +56,7 @@ const prior = flag('no-usage') ? new UniformPrior() : loadPrior();
 const net = opt('net');
 const value = opt('value') as 'net' | 'heuristic' | undefined;
 const prune = opt('prune') as 'net' | 'search' | undefined;
+const rollout = opt('rollout') === undefined ? undefined : Number(opt('rollout'));
 const policyOnly = flag('policy-only');
 if (policyOnly && !net) { console.log('--policy-only needs --net DIR'); process.exit(1); }
 
@@ -110,7 +112,7 @@ try {
 		const lines = store.load(format, c.id).log.split('\n');
 		let setup: ReturnType<typeof benchInput>;
 		try {
-			setup = benchInput(lines, c.turn, c.side, { prior, samples, keep, seed, net, value, prune });
+			setup = benchInput(lines, c.turn, c.side, { prior, samples, keep, seed, net, value, prune, rollout });
 		} catch (e) {
 			failed++;
 			if (failed <= 5) console.warn(`  ${c.id} turn ${c.turn}: ${(e as Error).message.split('\n')[0]}`);
