@@ -269,6 +269,11 @@ export function runCells(battles: Battle[], me: SideIndex, cells: Cell[], dets?:
 }
 
 /** Rebuild the battle for a determinization (same seed, same battle: worker threads rely on it). */
+/** The position rebuilt for one guess of their team, without searching (for scoring a policy on it). */
+export function rebuildPosition(input: SolveInput): Battle {
+	return prepare({ ...input, options: { ...input.options, samples: 1 } }).battles[0]!;
+}
+
 export function buildDeterminization(d: Determinization): Battle {
 	return reconstructBattle({ state: d.state, teams: d.teams, seed: d.seed }).battle;
 }

@@ -8,6 +8,7 @@
  *   npm run replay-bench -- --no-usage        # uniform set priors (to compare with usage stats)
  *   npm run replay-bench -- --net models/v1   # search with the network (value + pruning), plus its own choice
  *   --value net|heuristic --prune net|search  # which parts of the search use the network
+ *   --net models/v1 --policy-only --n 2000    # just the network's own choice (fast: no search)
  *
  * Options: --format F --dir REPLAYS --positions FILE --samples N --keep N --side winner|loser
  *          --seed N --out FILE (per-position results as JSON)
@@ -27,7 +28,7 @@ import { REPLAY_DIR, ReplayStore } from '../src/data/replays.js';
 import { isHeldOut, type GameLabels, type SlotLabel } from '../src/data/positions.js';
 import { agreement, benchInput, legalSlotActions, megasFromLog, slotActions, type SlotAction } from '../src/data/bench.js';
 import { loadPrior, UniformPrior } from '../src/data/priors.js';
-import { solveTurn, solveTurnParallel } from '../src/engine/solver.js';
+import { rebuildPosition, solveTurn, solveTurnParallel, type SolveResult } from '../src/engine/solver.js';
 import { defaultThreads, SearchPool } from '../src/engine/pool.js';
 import { makeRng } from '../src/sim/play.js';
 import { toID } from '../src/showdown.js';
@@ -54,6 +55,8 @@ const prior = flag('no-usage') ? new UniformPrior() : loadPrior();
 const net = opt('net');
 const value = opt('value') as 'net' | 'heuristic' | undefined;
 const prune = opt('prune') as 'net' | 'search' | undefined;
+const policyOnly = flag('policy-only');
+if (policyOnly && !net) { console.log('--policy-only needs --net DIR'); process.exit(1); }
 
 // Labels: species move frequencies from training games; candidate positions from held-out ones.
 const freq = new Map<string, Map<string, number>>();
@@ -100,16 +103,17 @@ const skips: Record<string, number> = {};
 const results: unknown[] = [];
 const missLimit = Number(opt('misses') ?? 0);
 const misses: string[] = [];
-const pool = threads > 1 ? await SearchPool.start(threads) : undefined;
+const pool = threads > 1 && !policyOnly ? await SearchPool.start(threads) : undefined;
 const started = Date.now();
 try {
 	for (const c of picked) {
 		const lines = store.load(format, c.id).log.split('\n');
 		const setup = benchInput(lines, c.turn, c.side, { prior, samples, keep, seed, net, value, prune });
 		if ('skip' in setup) { skipped++; skips[setup.skip] = (skips[setup.skip] ?? 0) + 1; continue; }
-		let res;
+		let res: Pick<SolveResult, 'options' | 'reference' | 'value' | 'ms'>;
 		try {
-			res = pool ? await solveTurnParallel(setup.input, pool) : solveTurn(setup.input);
+			res = policyOnly ? { options: [], reference: rebuildPosition(setup.input), value: 0, ms: 0 }
+				: pool ? await solveTurnParallel(setup.input, pool) : solveTurn(setup.input);
 		} catch (e) {
 			failed++;
 			if (failed <= 5) console.warn(`  ${c.id} turn ${c.turn}: ${(e as Error).message.split('\n')[0]}`);
@@ -117,8 +121,8 @@ try {
 		}
 		const ref = res.reference;
 		const legal = legalSlotActions(ref, c.side);
-		const top = [...res.options].sort((a, b) => b.p - a.p)[0]!;
-		const topActs = slotActions(ref, c.side, top.choice);
+		const top = [...res.options].sort((a, b) => b.p - a.p)[0];
+		const topActs = top ? slotActions(ref, c.side, top.choice) : [];
 		const mixActs = res.options.map(o => ({ p: o.p, acts: slotActions(ref, c.side, o.choice) }));
 		const mixTotal = mixActs.reduce((s, o) => s + o.p, 0) || 1;
 		const species = ref.sides[c.side === 'p1' ? 0 : 1]!.active.map(m => toID(m?.species.name ?? ''));
@@ -129,7 +133,21 @@ try {
 			const own = { sets: setup.input.fullTeam!, brought: setup.input.brought! };
 			// Both sides' Megas, as in training (drafted Megas are public).
 			const scores = policyScores(net, setup.input.state, ref, c.side === 'p1' ? 0 : 1, own, megasFromLog(lines), legalJoint);
-			netActs = slotActions(ref, c.side, legalJoint[scores.indexOf(Math.max(...scores))]!);
+			// Per Pokémon, as in training: its most likely action (move, or switch-in) summed over
+			// everything else; then the likeliest target for that action.
+			const acts = legalJoint.map(j => slotActions(ref, c.side, j));
+			netActs = [0, 1].map(i => {
+				const byKey = new Map<string, number[]>();
+				acts.forEach((a, j) => { const k = a[i]?.key; if (k) { const l = byKey.get(k) ?? []; l.push(j); byKey.set(k, l); } });
+				let best: { mass: number; j: number } | undefined;
+				for (const js of byKey.values()) {
+					const m = Math.max(...js.map(j => scores[j]!));
+					const mass = m + Math.log(js.reduce((s, j) => s + Math.exp(scores[j]! - m), 0));
+					const j = js.reduce((b, x) => (scores[x]! > scores[b]! ? x : b), js[0]!);
+					if (!best || mass > best.mass) best = { mass, j };
+				}
+				return best ? acts[best.j]![i]! : { key: '', kind: 'other' as const };
+			});
 		}
 		const per: unknown[] = [];
 		c.slots.forEach((l, i) => {
@@ -144,9 +162,9 @@ try {
 			}
 			if (ag.some(x => x.full)) legalFull++;
 			const t = agreement(topActs[i] ?? { key: '', kind: 'other' }, l);
-			add('engine top', { action: +t.action, full: +t.full });
+			if (top) add('engine top', { action: +t.action, full: +t.full });
 			const mix = mixActs.reduce((s, o) => { const a = agreement(o.acts[i] ?? { key: '', kind: 'other' }, l); return { action: s.action + o.p * +a.action, full: s.full + o.p * +a.full }; }, { action: 0, full: 0 });
-			add('engine mix', { action: mix.action / mixTotal, full: mix.full / mixTotal });
+			if (top) add('engine mix', { action: mix.action / mixTotal, full: mix.full / mixTotal });
 			if (netActs) { const na = agreement(netActs[i] ?? { key: '', kind: 'other' }, l); add('net policy', { action: +na.action, full: +na.full }); }
 			add('random', { action: ag.filter(x => x.action).length / opts.length, full: ag.filter(x => x.full).length / opts.length });
 			// Most frequent: by species' move counts in training games ("switch" counts as one action).
@@ -160,8 +178,8 @@ try {
 		results.push({ id: c.id, turn: c.turn, side: c.side, slots: per, value: res.value, ms: res.ms });
 		done++;
 		if (done % 10 === 0) {
-			const s = tally['engine top']!;
-			console.log(`  ${done}/${picked.length} positions, ${slotsScored} choices: engine top ${(100 * s.action / slotsScored).toFixed(1)}% same action (${((Date.now() - started) / 1000 / done).toFixed(1)} s per position)`);
+			const s = tally['engine top'] ?? tally['net policy']!;
+			console.log(`  ${done}/${picked.length} positions, ${slotsScored} choices: ${tally['engine top'] ? 'engine top' : 'net policy'} ${(100 * s.action / slotsScored).toFixed(1)}% same action (${((Date.now() - started) / 1000 / done).toFixed(1)} s per position)`);
 		}
 	}
 } finally {
