@@ -25,14 +25,14 @@ import { createGunzip } from 'node:zlib';
 import { createInterface } from 'node:readline';
 import { REPLAY_DIR, ReplayStore } from '../src/data/replays.js';
 import { isHeldOut, type GameLabels, type SlotLabel } from '../src/data/positions.js';
-import { agreement, benchInput, legalSlotActions, slotActions, type SlotAction } from '../src/data/bench.js';
+import { agreement, benchInput, legalSlotActions, megasFromLog, slotActions, type SlotAction } from '../src/data/bench.js';
 import { loadPrior, UniformPrior } from '../src/data/priors.js';
 import { solveTurn, solveTurnParallel } from '../src/engine/solver.js';
 import { defaultThreads, SearchPool } from '../src/engine/pool.js';
 import { makeRng } from '../src/sim/play.js';
 import { toID } from '../src/showdown.js';
 import { legalChoices } from '../src/sim/battle.js';
-import { megaStonesOf, policyScores } from '../src/nn/evaluator.js';
+import { policyScores } from '../src/nn/evaluator.js';
 import type { SideId } from '../src/state/types.js';
 
 const args = process.argv.slice(2);
@@ -126,8 +126,9 @@ try {
 		let netActs: SlotAction[] | undefined;
 		if (net) {
 			const legalJoint = legalChoices(ref, c.side === 'p1' ? 0 : 1);
-			const own = { sets: setup.input.fullTeam!, brought: setup.input.myTeam.map(s => s.species) };
-			const scores = policyScores(net, setup.input.state, ref, c.side === 'p1' ? 0 : 1, own, megaStonesOf({ [c.side]: own.sets }), legalJoint);
+			const own = { sets: setup.input.fullTeam!, brought: setup.input.brought! };
+			// Both sides' Megas, as in training (drafted Megas are public).
+			const scores = policyScores(net, setup.input.state, ref, c.side === 'p1' ? 0 : 1, own, megasFromLog(lines), legalJoint);
 			netActs = slotActions(ref, c.side, legalJoint[scores.indexOf(Math.max(...scores))]!);
 		}
 		const per: unknown[] = [];

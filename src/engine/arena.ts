@@ -7,6 +7,7 @@ import { makeRng, playOut, RandomPolicy, type Policy } from '../sim/play.js';
 import { randomTeam } from '../../test/helpers.js';
 import { OracleGreedyBot, SolverBot } from './bots.js';
 import type { SolveOptions } from './solver.js';
+import type { PokemonSet } from '../showdown.js';
 
 export interface ArenaGame {
 	game: number;
@@ -24,6 +25,8 @@ export interface ArenaGame {
 	/** 'policy': play the network's choice without search (needs solve.net / vsSolve.net). */
 	mode?: 'search' | 'policy';
 	vsMode?: 'search' | 'policy';
+	/** Teams for p1 and p2 (default: random teams). */
+	teams?: [PokemonSet[], PokemonSet[]];
 }
 
 export interface ArenaResult {
@@ -34,12 +37,12 @@ export interface ArenaResult {
 	timings: number[];
 }
 
-export function playArenaGame({ game: g, vs, solve, preview, vsPreview, vsReplacements, replacements, vsSolve, mode, vsMode }: ArenaGame): ArenaResult {
+export function playArenaGame({ game: g, vs, solve, preview, vsPreview, vsReplacements, replacements, vsSolve, mode, vsMode, teams }: ArenaGame): ArenaResult {
 	const solverSide = g % 2;
 	const bot = new SolverBot({ solve, seed: g + 1, preview, replacements, mode });
 	const opponent: Policy = vs === 'greedy' ? new OracleGreedyBot(3, g) : vs === 'self' ? new SolverBot({ solve: vsSolve ?? solve, seed: g + 1001, preview: vsPreview, replacements: vsReplacements, mode: vsMode }) : new RandomPolicy(makeRng(g));
 	const policies: [Policy, Policy] = solverSide === 0 ? [bot, opponent] : [opponent, bot];
-	const battle = createBattle({ p1: { name: 'A', team: randomTeam(10000 + g * 2) }, p2: { name: 'B', team: randomTeam(10001 + g * 2) }, seed: g + 1, keepLog: true });
+	const battle = createBattle({ p1: { name: 'A', team: teams?.[0] ?? randomTeam(10000 + g * 2) }, p2: { name: 'B', team: teams?.[1] ?? randomTeam(10001 + g * 2) }, seed: g + 1, keepLog: true });
 	const res = playOut(battle, policies, 100);
 	const me = solverSide === 0 ? 'A' : 'B';
 	return { game: g, result: !res.winner ? 'tied' : res.winner === me ? 'won' : 'lost', turns: res.turns, timings: bot.timings };

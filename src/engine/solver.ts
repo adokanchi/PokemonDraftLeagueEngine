@@ -227,6 +227,8 @@ export interface SolveInput {
 	ownZoroark?: { slot: number; isZoroark: boolean }[];
 	/** All six of our sets (preview order not needed), for the network's view of our team. Default: the four brought. */
 	fullTeam?: PokemonSet[];
+	/** Our Pokémon the network should treat as brought (team species). Default: myTeam. */
+	brought?: string[];
 }
 
 /** One simulated turn: in guess k, we play `mine` and they play `theirs`. */
@@ -289,7 +291,7 @@ function prepare(input: SolveInput): Prepared {
 	o.value ??= o.net ? 'net' : 'heuristic';
 	o.prune ??= o.net ? 'net' : 'search';
 	if ((o.value === 'net' || o.prune === 'net') && !o.net) throw new Error('value/prune "net" needs options.net (a model directory)');
-	const own: NetSide = { sets: input.fullTeam ?? input.myTeam, brought: input.myTeam.map(s => s.species) };
+	const own: NetSide = { sets: input.fullTeam ?? input.myTeam, brought: input.brought ?? input.myTeam.map(s => s.species) };
 	const rng = makeRng(o.seed);
 	const me: SideIndex = input.me === 'p1' ? 0 : 1;
 	const them = (1 - me) as SideIndex;

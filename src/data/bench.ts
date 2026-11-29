@@ -90,7 +90,9 @@ export function benchInput(lines: string[], turn: number, side: SideId, opts: { 
 		const s = ownTeam.find(t => toID(t.species) === id);
 		if (s && !myTeam.includes(s) && myTeam.length < 4) myTeam.push(s);
 	}
-	return { input: { state: model.state, me: side, myTeam, fullTeam: ownTeam, model, options: { samples: opts.samples ?? 6, keep: opts.keep ?? 12, seed: opts.seed, net: opts.net, value: opts.value, prune: opts.prune } } };
+	// Brought, for the network: only those seen in the game, as in its training data (a replay
+	// doesn't show a fourth that never came in; myTeam's fourth is a guess).
+	return { input: { state: model.state, me: side, myTeam, fullTeam: ownTeam, brought: seen, model, options: { samples: opts.samples ?? 6, keep: opts.keep ?? 12, seed: opts.seed, net: opts.net, value: opts.value, prune: opts.prune } } };
 }
 
 /** One slot's part of a choice: `move:<id>` or `switch:<species>`, and the move's target. */
