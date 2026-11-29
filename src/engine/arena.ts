@@ -15,8 +15,11 @@ export interface ArenaGame {
 	vs: 'random' | 'greedy' | 'self';
 	solve: SolveOptions;
 	/** Team preview for the solver bot, and for the opponent when it's the solver too. */
-	preview?: 'solver' | 'random';
-	vsPreview?: 'solver' | 'random';
+	preview?: 'solver' | 'random' | 'net';
+	/** Network for preview 'net' (default: solve.net / vsSolve.net). */
+	previewNet?: string;
+	vsPreviewNet?: string;
+	vsPreview?: 'solver' | 'random' | 'net';
 	/** After a faint, for the opponent when it's the solver: search replacements or take the healthiest. */
 	vsReplacements?: 'search' | 'healthiest';
 	replacements?: 'search' | 'healthiest';
@@ -37,10 +40,10 @@ export interface ArenaResult {
 	timings: number[];
 }
 
-export function playArenaGame({ game: g, vs, solve, preview, vsPreview, vsReplacements, replacements, vsSolve, mode, vsMode, teams }: ArenaGame): ArenaResult {
+export function playArenaGame({ game: g, vs, solve, preview, vsPreview, vsReplacements, replacements, vsSolve, mode, vsMode, teams, previewNet, vsPreviewNet }: ArenaGame): ArenaResult {
 	const solverSide = g % 2;
-	const bot = new SolverBot({ solve, seed: g + 1, preview, replacements, mode });
-	const opponent: Policy = vs === 'greedy' ? new OracleGreedyBot(3, g) : vs === 'self' ? new SolverBot({ solve: vsSolve ?? solve, seed: g + 1001, preview: vsPreview, replacements: vsReplacements, mode: vsMode }) : new RandomPolicy(makeRng(g));
+	const bot = new SolverBot({ solve, seed: g + 1, preview, previewNet, replacements, mode });
+	const opponent: Policy = vs === 'greedy' ? new OracleGreedyBot(3, g) : vs === 'self' ? new SolverBot({ solve: vsSolve ?? solve, seed: g + 1001, preview: vsPreview, previewNet: vsPreviewNet, replacements: vsReplacements, mode: vsMode }) : new RandomPolicy(makeRng(g));
 	const policies: [Policy, Policy] = solverSide === 0 ? [bot, opponent] : [opponent, bot];
 	const battle = createBattle({ p1: { name: 'A', team: teams?.[0] ?? randomTeam(10000 + g * 2) }, p2: { name: 'B', team: teams?.[1] ?? randomTeam(10001 + g * 2) }, seed: g + 1, keepLog: true });
 	const res = playOut(battle, policies, 100);

@@ -1,8 +1,10 @@
 // Regenerates docs/showdown-custom-rules.md from the pinned Showdown source: npx tsx scripts/tools/custom-rules-doc.ts
 import { writeFileSync } from 'node:fs';
-import { Rulesets } from '../../vendor/pokemon-showdown/data/rulesets.ts';
-import { Rulesets as Champ } from '../../vendor/pokemon-showdown/data/mods/champions/rulesets.ts';
-import { Tags } from '../../vendor/pokemon-showdown/data/tags.ts';
+// Loaded at run time: Showdown's data files don't type-check on their own.
+const load = async (path: string) => import(new URL(`../../vendor/pokemon-showdown/${path}`, import.meta.url).href) as Promise<Record<string, any>>;
+const { Rulesets } = await load('data/rulesets.ts');
+const { Rulesets: Champ } = await load('data/mods/champions/rulesets.ts');
+const { Tags } = await load('data/tags.ts');
 const clean = (s: string) => (s ?? '').replace(/&eacute;/g, 'é').replace(/\.$/, '').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').replace(/\|/g, '/').trim();
 const row = ([id, r]: [string, any]) => `| ${r.name ?? id} | \`${id}\` | ${r.hasValue ? (r.hasValue === true ? 'text' : r.hasValue) : ''} | ${clean(r.desc)} |`;
 const table = (rs: Record<string, any>, type: string) => ['| Rule | ID | Value | What it does |', '|---|---|---|---|', ...Object.entries(rs).filter(([, r]) => r.effectType === type).sort((a, b) => (a[1].name ?? a[0]).localeCompare(b[1].name ?? b[0])).map(row)].join('\n');

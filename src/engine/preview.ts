@@ -20,6 +20,7 @@ import { parseBattleLog } from '../state/parser.js';
 import { makeRng } from '../sim/play.js';
 import { DamageCalc } from '../belief/damage.js';
 import { OpponentModel as OpponentModelCtor } from '../belief/sets.js';
+import { netPreview } from '../nn/preview.js';
 
 export interface PreviewInput {
 	/** Our six. */
@@ -197,6 +198,10 @@ export function previewFromLog(opts: {
 	seed?: number;
 	solver?: PreviewSolver;
 	setsPerSpecies?: number;
+	/** Use the network (model directory) to value the options instead of one-on-one matchups. */
+	net?: string;
+	/** With net: guesses of their sets to average over. */
+	samples?: number;
 }): PreviewResult & { theirSpecies: string[] } {
 	// (Imported here to keep the solver itself free of the opponent model.)
 	const model = new OpponentModelCtor({
@@ -207,6 +212,8 @@ export function previewFromLog(opts: {
 	const preview = model.state.sides[opts.me === 'p1' ? 'p2' : 'p1'].preview;
 	const summary = model.summary(opts.setsPerSpecies ?? 4);
 	const theirs = Object.entries(summary).map(([species, sets]) => ({ species, sets }));
-	const res = (opts.solver ?? new PreviewSolver()).solve({ mine: opts.team, theirs, seed: opts.seed });
+	const res = opts.net && theirs.length >= 2 && theirs.every(t => t.sets.length)
+		? netPreview({ mine: opts.team, theirs, seed: opts.seed, net: opts.net, me: opts.me, samples: opts.samples })
+		: (opts.solver ?? new PreviewSolver()).solve({ mine: opts.team, theirs, seed: opts.seed });
 	return { ...res, theirSpecies: theirs.map(t => t.species).length ? theirs.map(t => t.species) : preview };
 }

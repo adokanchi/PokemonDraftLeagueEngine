@@ -1,4 +1,4 @@
-# Draft League Engine — Spec & Design (v11)
+# Draft League Engine — Spec & Design (v12)
 
 _Last updated: 2026-11-28. Repo: https://github.com/adokanchi/PokemonDraftLeagueEngine_
 
@@ -201,7 +201,9 @@ Active only when a Zoroark is in their team preview. For each opposing Pokémon 
 - Training (`python/train.py`, desktop GPU): the whole dataset sits on the GPU. Losses: value on every position; action, target and Mega on labelled choices, the loser's weighted 0.5. 2% of training games pick the best epoch; held-out games give the final report against random and most-frequent-move baselines. Watch for the value head overfitting (it memorised team → result on a small test set); early stopping handles it.
 - Inference (`python/export.py` → ONNX; `src/nn/net.ts` with onnxruntime-node): matches Python to ~1e-6 (`npm run check-net`); a small model costs ~0.3 ms per position on one slow core, against ~5 ms per simulated turn in the search.
 - In the search (`src/nn/evaluator.ts`, `SolveOptions.net`): each simulated turn's position is rebuilt as the player would see it — the parser continues from the known state with that turn's log (from our side), so only what the turn revealed becomes known (tested: identical to parsing the whole game) — and scored by the network's P(win) (`value: 'net'`). The policy ranks each side's joint choices (move, target, Mega per Pokémon, from that side's view; the opponent's in each guess of their team) and the top `keep` are searched (`prune: 'net'`), replacing the narrowing simulations. `mode: 'policy'` bots play the network's choice without search. onnxruntime is asynchronous, so the network runs on its own thread behind a blocking call (`src/nn/sync-net.ts`, Atomics), keeping the search synchronous; ~0.8 ms for one position, ~0.25 ms each in batches.
-- Next: measure on M-C (replay-bench, arena vs the hand-written search), then self-play.
+- Measured on M-C (small model `models/v1`): the network's own choice matches 60% of winners' held-out choices in rebuilt positions (3,238 choices; 59.2% in training), so the engine-side inputs match training. Arena on real teams from held-out replays (`--teams replays`, each pair both ways), vs the hand-written search: network value + pruning 54–46, value only 53–47, pruning only 58–42 (100 games each; 165–135 together, not yet conclusive). Pruning only is the fastest (1.1 s per decision).
+- Team preview (`src/nn/preview.ts`, `previewFromLog({ net })`, bots `preview: 'net'`, practice `--net`): every bring and lead pair of ours against every lead pair of theirs is played by the simulator up to turn 1 (switch-in abilities as Showdown runs them) for a few guesses of their sets, and scored by the network's P(win) at that position, the first position of every training game. The 90 × 15 table is solved by regret matching. Their back two aren't visible on turn 1, so the network's value averages over them. ~2–4 s per preview. `npm run preview-bench` compares lead predictions on held-out replays; the arena (`--preview net`) measures wins.
+- Next: self-play.
 
 ## 6. Build order
 

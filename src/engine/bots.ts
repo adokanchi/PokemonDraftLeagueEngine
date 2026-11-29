@@ -27,8 +27,9 @@ export interface SolverBotOptions {
 	play?: 'mix' | 'best';
 	prior?: SetPrior;
 	seed?: number;
-	/** Team preview: the matchup solver (default) or a random pick. */
-	preview?: 'solver' | 'random';
+	/** Team preview: the matchup solver (default), the network (previewNet, else solve.net), or a random pick. */
+	preview?: 'solver' | 'random' | 'net';
+	previewNet?: string;
 	/**
 	 * After a faint: bring in the healthiest (default), or search each replacement. (Search didn't
 	 * win more games with the hand-written evaluator: 56-64 over 120; revisit with the learned one.)
@@ -75,7 +76,9 @@ export class SolverBot implements Policy {
 			const me = battle.sides[side]!.id as 'p1' | 'p2';
 			try {
 				const team = battle.sides[side]!.team as PokemonSet[];
-				const res = previewFromLog({ lines: viewOfLog(battle.log, me), me, team, prior: this.opts.prior, seed: Math.floor(this.rng() * 1e6) });
+				const net = this.opts.preview === 'net' ? this.opts.previewNet ?? this.opts.solve?.net : undefined;
+				if (this.opts.preview === 'net' && !net) throw new Error('preview "net" needs previewNet or solve.net');
+				const res = previewFromLog({ lines: viewOfLog(battle.log, me), me, team, prior: this.opts.prior, seed: Math.floor(this.rng() * 1e6), net });
 				// (Showdown takes the four in any order: leads first, then the back in our preferred order.)
 				return new Set(res.pick).size === 4 ? `team ${res.pick.map(i => i + 1).join('')}` : random();
 			} catch {

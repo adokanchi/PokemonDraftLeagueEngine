@@ -33,7 +33,8 @@
 		"check-labels": "tsx scripts/check-labels.ts",
 		"replay-bench": "tsx scripts/replay-bench.ts",
 		"featurize": "tsx scripts/featurize.ts",
-		"check-net": "tsx scripts/check-net.ts"
+		"check-net": "tsx scripts/check-net.ts",
+		"preview-bench": "tsx scripts/preview-bench.ts"
 	},
 	"devDependencies": {
 		"@types/node": "^22.10.0",
