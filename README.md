@@ -62,6 +62,7 @@ from your main Showdown account, so import them there once.
 | `npm run featurize` | Build the neural network training data from saved replays into `data/features/<format>/` (read it with `python python/dataset.py DIR`) |
 | `npm run check-net -- models/v1 DATA_DIR` | Check an exported network runs in the engine with the same outputs as in Python, and time it |
 | `npm run arena -- 40 --vs self --net models/v1` | The search using the network (its P(win) for positions, its policy to pick the options searched) against the hand-written search; `--policy` plays the network's own choice with no search; `--value`/`--prune net\|heuristic\|search` pick the parts; `--vs-net` etc. for the opponent |
+| `npm run selfplay -- --games 2000 --net models/v2` | The engine against itself on teams from training replays, saved like replays with both true sets (`data/selfplay/`), for training on its own games |
 | `npm run preview-bench -- --net models/v1` | Team preview on held-out replays: how often the network, the preview solver, species lead rates and random put the leads players chose on top |
 | `npm run arena -- 100 --vs self --teams replays --preview net --preview-net models/v1` | Network team preview against the preview solver (same turn search on both sides) |
 | `npm run replay-bench -- --net models/v1` | The benchmark with the network in the search, plus a row for the network's own choice |
@@ -115,7 +116,12 @@ baselines, and how well it predicts the winner. Options: `--epochs`, `--batch`, 
    (default size: `--d 256 --layers 4`; try `--d 384 --layers 6` too if there's time).
 6. `python python/export.py models/v2/model.pt data/features/gen9championsvgc2026regmc`, then
    `npm run check-net -- models/v2 data/features/gen9championsvgc2026regmc`.
-7. Measure: `npm run replay-bench -- --n 2000 --net models/v2 --policy-only`, and
+7. While the GPU trains, the CPU can play self-play games for the next round:
+   `npm run selfplay -- --games 5000 --net models/v1-or-v2` (engine vs itself on teams from training
+   replays, saved with the true sets in `data/selfplay/`; needs a layout-v2 model, so start it once
+   step 6 is done). Then `npm run featurize -- --dir data/selfplay --out data/features-selfplay` and
+   train on both: `python python/train.py data/features/gen9championsvgc2026regmc data/features-selfplay/gen9championsvgc2026regmc --out models/v3`.
+8. Measure: `npm run replay-bench -- --n 2000 --net models/v2 --policy-only`, and
    `npm run arena -- 200 --vs self --teams replays --net models/v2 --value heuristic` (and without
    `--value heuristic`). `npm run bench` measures the desktop's simulation speed.
 

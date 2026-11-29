@@ -58,7 +58,7 @@ export function encodeSlot(l: SlotLabel | null | undefined, slot: number, f: Fea
 	return [idx, target, l.mega ? 1 : 0];
 }
 
-export function gameExamples(id: string, log: string, vocab: Vocab, opts: { prior?: SetPrior } = {}): Example[] {
+export function gameExamples(id: string, log: string, vocab: Vocab, opts: { prior?: SetPrior; teams?: [PokemonSet[], PokemonSet[]] } = {}): Example[] {
 	const lines = log.split('\n');
 	const labels = labelLog(lines);
 	if (!labels.winner || changesFormat(lines) || unsupportedSpecies(lines).length) return [];
@@ -67,7 +67,8 @@ export function gameExamples(id: string, log: string, vocab: Vocab, opts: { prio
 	// Hindsight: own sets (what each side revealed over the whole game, plus the prior).
 	const own: Partial<Record<SideId, { sets: PokemonSet[] }>> = {};
 	for (const side of ['p1', 'p2'] as const) {
-		const sets = hindsightTeam(lines, side, { prior: opts.prior, megaStones: megas[side] });
+		// Self-play games carry the true sets; replays get hindsight guesses.
+		const sets = opts.teams ? opts.teams[side === 'p1' ? 0 : 1] : hindsightTeam(lines, side, { prior: opts.prior, megaStones: megas[side] });
 		if (sets.length < 4 || sets.some(s => /^Zoroark/.test(s.species))) continue;
 		const rng = makeRng(hash(`${id}:${side}`));
 		own[side] = { sets: sets.map(s => ({ ...s, moves: shuffled(s.moves, rng) })) };

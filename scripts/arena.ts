@@ -24,11 +24,9 @@
 import { Worker } from 'node:worker_threads';
 import { defaultThreads } from '../src/engine/pool.js';
 import { playArenaGame, type ArenaGame, type ArenaResult } from '../src/engine/arena.js';
-import { changesFormat, REPLAY_DIR, ReplayStore } from '../src/data/replays.js';
-import { isHeldOut } from '../src/data/positions.js';
-import { hindsightTeam, megasFromLog, unsupportedSpecies } from '../src/data/bench.js';
+import { REPLAY_DIR, ReplayStore } from '../src/data/replays.js';
 import { loadPrior } from '../src/data/priors.js';
-import { makeRng } from '../src/sim/play.js';
+import { teamPairsFromReplays } from '../src/data/teams.js';
 import type { PokemonSet } from '../src/showdown.js';
 
 const args = process.argv.slice(2);
@@ -62,22 +60,8 @@ console.log(`Bot: ${describe(solve, mode)}, ${previewName(preview, previewNet)};
 let teamPairs: [PokemonSet[], PokemonSet[]][] | undefined;
 if (strOpt('teams') === 'replays') {
 	const store = new ReplayStore(strOpt('dir') ?? REPLAY_DIR);
-	const format = store.formats()[0];
-	if (!format) throw new Error('No replays found (npm run fetch-replays)');
-	const ids = store.ids(format).filter(isHeldOut).sort();
-	const rng = makeRng(opt('seed', 1));
-	for (let i = ids.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [ids[i], ids[j]] = [ids[j]!, ids[i]!]; }
-	const prior = loadPrior();
-	teamPairs = [];
-	for (const id of ids) {
-		if (teamPairs.length * 2 >= games) break;
-		const lines = store.load(format, id).log.split('\n');
-		if (changesFormat(lines) || unsupportedSpecies(lines).length) continue;
-		const megas = megasFromLog(lines);
-		const pair = (['p1', 'p2'] as const).map(s => hindsightTeam(lines, s, { prior, megaStones: megas[s] }));
-		if (pair.every(t => t.length === 6)) teamPairs.push([pair[0]!, pair[1]!]);
-	}
-	console.log(`Teams: ${teamPairs.length} pairs from held-out ${format} replays, each played from both sides`);
+	teamPairs = teamPairsFromReplays(store, { heldOut: true, count: Math.ceil(games / 2), seed: opt('seed', 1), prior: loadPrior() });
+	console.log(`Teams: ${teamPairs.length} pairs from held-out replays, each played from both sides`);
 }
 const teamsFor = (g: number) => teamPairs?.[Math.floor(g / 2) % teamPairs.length];
 
