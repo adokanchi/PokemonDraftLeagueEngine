@@ -212,8 +212,12 @@ export function previewFromLog(opts: {
 	const preview = model.state.sides[opts.me === 'p1' ? 'p2' : 'p1'].preview;
 	const summary = model.summary(opts.setsPerSpecies ?? 4);
 	const theirs = Object.entries(summary).map(([species, sets]) => ({ species, sets }));
+	const solved = (opts.solver ?? new PreviewSolver()).solve({ mine: opts.team, theirs, seed: opts.seed });
+	// With a network: the solver's mix picks which four (the network can't see a back it hasn't
+	// seen), and the network picks the leads within that four.
+	const fours = [[...solved.pick].sort((a, b) => a - b)];
 	const res = opts.net && theirs.length >= 2 && theirs.every(t => t.sets.length)
-		? netPreview({ mine: opts.team, theirs, seed: opts.seed, net: opts.net, me: opts.me, samples: opts.samples })
-		: (opts.solver ?? new PreviewSolver()).solve({ mine: opts.team, theirs, seed: opts.seed });
+		? netPreview({ mine: opts.team, theirs, seed: opts.seed, net: opts.net, me: opts.me, samples: opts.samples, fours })
+		: solved;
 	return { ...res, theirSpecies: theirs.map(t => t.species).length ? theirs.map(t => t.species) : preview };
 }

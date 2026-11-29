@@ -27,6 +27,12 @@ export interface NetPreviewInput extends PreviewInput {
 	me: SideId;
 	/** Guesses of their sets to average over (default 3). */
 	samples?: number;
+	/**
+	 * Fours of ours to consider (indices into `mine`). Default: all 15. The network only sees what's
+	 * been seen (layout v2), so it can't tell brings with the same leads apart: give it the brings
+	 * another method chose and let it pick the leads.
+	 */
+	fours?: number[][];
 }
 
 export interface NetPreviewResult extends PreviewResult {
@@ -53,8 +59,8 @@ export function netPreview(input: NetPreviewInput): NetPreviewResult {
 	const them: SideId = me === 'p1' ? 'p2' : 'p1';
 	const rng = makeRng(input.seed ?? 1);
 	const nM = mine.length, nT = theirs.length;
-	const ours = choose(nM, Math.min(4, nM)).flatMap(four => choose(four.length, 2).map(([i, j]) => ({ four, leads: [four[i!]!, four[j!]!] })));
-	const ourLeadPairs = choose(nM, 2);
+	const ours = (input.fours ?? choose(nM, Math.min(4, nM))).flatMap(four => choose(four.length, 2).map(([i, j]) => ({ four, leads: [four[i!]!, four[j!]!].sort((a, b) => a - b) })));
+	const ourLeadPairs = choose(nM, 2).filter(lp => ours.some(o => o.leads[0] === lp[0] && o.leads[1] === lp[1]));
 	const theirLeads = choose(nT, 2);
 	const values = ours.map(() => new Array<number>(theirLeads.length).fill(0));
 	const counts = ours.map(() => new Array<number>(theirLeads.length).fill(0));
