@@ -1,4 +1,4 @@
-# Draft League Engine — Spec & Design (v12)
+# Draft League Engine — Spec & Design (v13)
 
 _Last updated: 2026-11-28. Repo: https://github.com/adokanchi/PokemonDraftLeagueEngine_
 
@@ -203,7 +203,8 @@ Active only when a Zoroark is in their team preview. For each opposing Pokémon 
 - In the search (`src/nn/evaluator.ts`, `SolveOptions.net`): each simulated turn's position is rebuilt as the player would see it — the parser continues from the known state with that turn's log (from our side), so only what the turn revealed becomes known (tested: identical to parsing the whole game) — and scored by the network's P(win) (`value: 'net'`). The policy ranks each side's joint choices (move, target, Mega per Pokémon, from that side's view; the opponent's in each guess of their team) and the top `keep` are searched (`prune: 'net'`), replacing the narrowing simulations. `mode: 'policy'` bots play the network's choice without search. onnxruntime is asynchronous, so the network runs on its own thread behind a blocking call (`src/nn/sync-net.ts`, Atomics), keeping the search synchronous; ~0.8 ms for one position, ~0.25 ms each in batches.
 - Measured on M-C (small model `models/v1`): the network's own choice matches 60% of winners' held-out choices in rebuilt positions (3,238 choices; 59.2% in training), so the engine-side inputs match training. Arena on real teams from held-out replays (`--teams replays`, each pair both ways), vs the hand-written search: network value + pruning 54–46, value only 53–47, pruning only 58–42 (100 games each; 165–135 together, not yet conclusive). Pruning only is the fastest (1.1 s per decision).
 - Team preview (`src/nn/preview.ts`, `previewFromLog({ net })`, bots `preview: 'net'`, practice `--net`): every bring and lead pair of ours against every lead pair of theirs is played by the simulator up to turn 1 (switch-in abilities as Showdown runs them) for a few guesses of their sets, and scored by the network's P(win) at that position, the first position of every training game. The 90 × 15 table is solved by regret matching. Their back two aren't visible on turn 1, so the network's value averages over them. ~2–4 s per preview. `npm run preview-bench` compares lead predictions on held-out replays; the arena (`--preview net`) measures wins.
-- Next: self-play.
+- Arena, network preview vs the preview solver: 48–52 with the hand-written search on both sides, 37–63 with network pruning on both sides. Cause: layout v1 marked our own Pokémon "brought" if they appeared at any point in the game, so the flags told the network about the future (a back Pokémon that never comes in means a short game) and the bring decision rested on them. Layout v2 marks only what's been seen so far, for both sides; switches may go to any of ours not on the field or fainted. The engine refuses networks trained on another layout.
+- Next: retrain on layout v2 on the desktop (README checklist), re-measure; self-play.
 
 ## 6. Build order
 

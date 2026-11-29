@@ -42,7 +42,9 @@ const previewNet = strOpt('preview-net') ?? strOpt('net');
 const vsPreviewNet = strOpt('vs-preview-net') ?? strOpt('vs-net') ?? strOpt('preview-net') ?? strOpt('net');
 const vsReplacements = strOpt('vs-replacements') as ArenaGame['vsReplacements'];
 const replacements = strOpt('replacements') as ArenaGame['replacements'];
-const jobs = Math.max(1, Math.min(games, opt('jobs', defaultThreads())));
+// With a network, every game's thread has a network thread beside it: half as many games at once.
+const usesNet = ['--net', '--vs-net', '--preview-net', '--vs-preview-net'].some(f => args.includes(f));
+const jobs = Math.max(1, Math.min(games, opt('jobs', usesNet ? Math.max(1, Math.floor((defaultThreads() + 1) / 2)) : defaultThreads())));
 const base = { samples: opt('samples', 2), keep: opt('keep', 6), perSlot: opt('perslot', 3), replies: opt('replies', 2), iterations: 1500 };
 const netOpts = (prefix: string) => {
 	const net = strOpt(`${prefix}net`);

@@ -10,7 +10,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as ort from 'onnxruntime-node';
-import { GLOBAL_FLOATS, MON_FLOATS, MON_INTS, TOKENS, type Features } from './features.js';
+import { GLOBAL_FLOATS, LAYOUT_VERSION, MON_FLOATS, MON_INTS, TOKENS, type Features } from './features.js';
 
 export interface NetOutput {
 	win: number;
@@ -37,6 +37,10 @@ export class PolicyValueNet {
 		const onnx = join(dir, 'model.onnx');
 		if (!existsSync(onnx)) throw new Error(`No model.onnx in ${dir}: run python python/export.py ${join(dir, 'model.pt')} DATA_DIR`);
 		const info = JSON.parse(readFileSync(join(dir, 'model.json'), 'utf8')) as NetInfo;
+		if (info.layout_version !== LAYOUT_VERSION) {
+			throw new Error(`The network in ${dir} was trained on input layout v${info.layout_version}; this engine builds v${LAYOUT_VERSION}. `
+				+ 'Rebuild the data (npm run featurize) and retrain (python python/train.py ...), then export.');
+		}
 		const session = await ort.InferenceSession.create(onnx, { intraOpNumThreads: opts.threads ?? 1, graphOptimizationLevel: 'all' });
 		return new PolicyValueNet(session, info);
 	}
