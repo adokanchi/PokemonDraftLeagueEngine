@@ -356,6 +356,7 @@ export class OpponentModel {
 			moves.push(learn[i < 0 ? 0 : i]![0]);
 			learn.splice(i < 0 ? 0 : i, 1);
 		}
+		if (!moves.length) return undefined; // nothing it can learn here: let the other sources try
 		return { name: species, species, item, ability, moves, nature: 'Hardy', gender: '', level: 50, evs: { hp: 0, atk: 0, def: 0, spa: 0, spd: 0, spe: 0 }, ivs: { hp: 31, atk: 31, def: 31, spa: 31, spd: 31, spe: 31 } } as PokemonSet;
 	}
 
@@ -412,6 +413,7 @@ export class OpponentModel {
 		const known = [...f.moves];
 		const moves = [...known];
 		for (const m of base.moves.map(toID)) if (moves.length < 4 && !moves.includes(m)) moves.push(m);
+		if (!moves.length) return undefined; // Showdown can't build a Pokémon with no moves
 		const set: PokemonSet = { ...base, name: species, species, item, ability, moves, level: 50, ivs: { hp: 31, atk: 31, def: 31, spa: 31, spd: 31, spe: 31 } } as PokemonSet;
 		const spread = this.spreadFor(set, species);
 		set.nature = spread.nature;

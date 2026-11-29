@@ -17,10 +17,27 @@ import type { SolveInput } from '../engine/solver.js';
 import type { SlotLabel } from './positions.js';
 import type { Battle } from '../showdown.js';
 import { resolveFormat } from '../config.js';
+import { changesFormat } from './replays.js';
 
 const baseId = (species: string) => toID(resolveFormat().dex.species.get(species).baseSpecies || species);
 
 const other = (s: SideId): SideId => (s === 'p1' ? 'p2' : 'p1');
+
+/**
+ * Previewed species the format doesn't have (no moves they could know), e.g. a Pokémon left over
+ * from a format change mid-season. Their games can't be rebuilt.
+ */
+export function unsupportedSpecies(lines: string[]): string[] {
+	const dex = resolveFormat().dex as unknown as { species: { get(s: string): { id: string; exists: boolean }; getMovePool(id: string): Set<string> } };
+	const out = new Set<string>();
+	for (const line of lines) {
+		const m = /^\|poke\|p[12]\|([^,|]+)/.exec(line);
+		if (!m) continue;
+		const sp = dex.species.get(m[1]!);
+		if (!sp.exists || dex.species.getMovePool(sp.id).size === 0) out.add(m[1]!);
+	}
+	return [...out];
+}
 
 /** Team species -> Mega Stone, for every Pokémon that Mega Evolved in the log. */
 export function megasFromLog(lines: string[]): Record<SideId, Record<string, string>> {
@@ -68,8 +85,10 @@ export function hindsightTeam(lines: string[], side: SideId, opts: { prior?: Set
 /**
  * The engine's input for `side`'s decision at the start of `turn`, or a reason it can't be built.
  */
-export function benchInput(lines: string[], turn: number, side: SideId, opts: { prior?: SetPrior; samples?: number; keep?: number; seed?: number } = {}):
+export function benchInput(lines: string[], turn: number, side: SideId, opts: { prior?: SetPrior; samples?: number; keep?: number; seed?: number; net?: string; value?: 'net' | 'heuristic'; prune?: 'net' | 'search' } = {}):
 	{ input: SolveInput } | { skip: string } {
+	if (changesFormat(lines)) return { skip: 'custom rules' };
+	if (unsupportedSpecies(lines).length) return { skip: 'species not in the format' };
 	const megas = megasFromLog(lines);
 	const ownTeam = hindsightTeam(lines, side, { prior: opts.prior, megaStones: megas[side], seed: opts.seed });
 	if (ownTeam.length < 4) return { skip: 'own team incomplete' };
@@ -90,7 +109,9 @@ export function benchInput(lines: string[], turn: number, side: SideId, opts: { 
 		const s = ownTeam.find(t => toID(t.species) === id);
 		if (s && !myTeam.includes(s) && myTeam.length < 4) myTeam.push(s);
 	}
-	return { input: { state: model.state, me: side, myTeam, model, options: { samples: opts.samples ?? 6, keep: opts.keep ?? 12, seed: opts.seed } } };
+	// Brought, for the network: only those seen in the game, as in its training data (a replay
+	// doesn't show a fourth that never came in; myTeam's fourth is a guess).
+	return { input: { state: model.state, me: side, myTeam, fullTeam: ownTeam, brought: seen, model, options: { samples: opts.samples ?? 6, keep: opts.keep ?? 12, seed: opts.seed, net: opts.net, value: opts.value, prune: opts.prune } } };
 }
 
 /** One slot's part of a choice: `move:<id>` or `switch:<species>`, and the move's target. */

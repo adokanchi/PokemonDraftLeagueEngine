@@ -1,6 +1,14 @@
 /**
  * Bot-vs-bot games: the one-turn solver against a random player, alternating sides.
  *
+ * With a trained network (python/train.py + export.py):
+ *   npm run arena -- 40 --vs self --net models/v1               # network search vs hand-written search
+ *   npm run arena -- 40 --vs self --net models/v1 --policy      # network's own choice, no search, vs search
+ *   --value net|heuristic, --prune net|search                   # which parts use the network (default both)
+ *   --vs-net DIR, --vs-value, --vs-prune, --vs-policy           # the same for the opponent with --vs self
+ *   --teams replays [--dir DIR]   # real teams from held-out replays (sets guessed from what each game showed),
+ *                                 # each pair played twice with sides swapped; default: random teams
+ *
  *   npm run arena -- 20                 # games (default 10)
  *   npm run arena -- 20 --samples 3 --keep 8
  *   npm run arena -- 20 --vs greedy     # against a one-turn-greedy bot that can see your sets (cheats)
@@ -13,6 +21,12 @@
 import { Worker } from 'node:worker_threads';
 import { defaultThreads } from '../src/engine/pool.js';
 import { playArenaGame, type ArenaGame, type ArenaResult } from '../src/engine/arena.js';
+import { changesFormat, REPLAY_DIR, ReplayStore } from '../src/data/replays.js';
+import { isHeldOut } from '../src/data/positions.js';
+import { hindsightTeam, megasFromLog, unsupportedSpecies } from '../src/data/bench.js';
+import { loadPrior } from '../src/data/priors.js';
+import { makeRng } from '../src/sim/play.js';
+import type { PokemonSet } from '../src/showdown.js';
 
 const args = process.argv.slice(2);
 const opt = (name: string, def: number) => { const i = args.indexOf(`--${name}`); return i >= 0 ? Number(args[i + 1]) : def; };
@@ -24,7 +38,40 @@ const vsPreview = strOpt('vs-preview') as ArenaGame['vsPreview'];
 const vsReplacements = strOpt('vs-replacements') as ArenaGame['vsReplacements'];
 const replacements = strOpt('replacements') as ArenaGame['replacements'];
 const jobs = Math.max(1, Math.min(games, opt('jobs', defaultThreads())));
-const solve = { samples: opt('samples', 2), keep: opt('keep', 6), perSlot: opt('perslot', 3), replies: opt('replies', 2), iterations: 1500 };
+const base = { samples: opt('samples', 2), keep: opt('keep', 6), perSlot: opt('perslot', 3), replies: opt('replies', 2), iterations: 1500 };
+const netOpts = (prefix: string) => {
+	const net = strOpt(`${prefix}net`);
+	return net ? { net, value: strOpt(`${prefix}value`) as 'net' | 'heuristic' | undefined, prune: strOpt(`${prefix}prune`) as 'net' | 'search' | undefined } : {};
+};
+const solve = { ...base, ...netOpts('') };
+const vsSolve = { ...base, ...netOpts('vs-') };
+const mode = args.includes('--policy') ? 'policy' as const : undefined;
+const vsMode = args.includes('--vs-policy') ? 'policy' as const : undefined;
+const describe = (s: typeof solve, m?: string) => !('net' in s) || !s.net ? 'hand-written search' : m === 'policy' ? `network policy (${s.net})` : `search with network ${[s.value !== 'heuristic' && 'value', s.prune !== 'search' && 'pruning'].filter(Boolean).join(' + ')} (${s.net})`;
+console.log(`Bot: ${describe(solve, mode)}; opponent: ${vs === 'self' ? describe(vsSolve, vsMode) : vs}`);
+
+// Real teams: pairs from held-out replays (never trained on), each played from both sides.
+let teamPairs: [PokemonSet[], PokemonSet[]][] | undefined;
+if (strOpt('teams') === 'replays') {
+	const store = new ReplayStore(strOpt('dir') ?? REPLAY_DIR);
+	const format = store.formats()[0];
+	if (!format) throw new Error('No replays found (npm run fetch-replays)');
+	const ids = store.ids(format).filter(isHeldOut).sort();
+	const rng = makeRng(opt('seed', 1));
+	for (let i = ids.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [ids[i], ids[j]] = [ids[j]!, ids[i]!]; }
+	const prior = loadPrior();
+	teamPairs = [];
+	for (const id of ids) {
+		if (teamPairs.length * 2 >= games) break;
+		const lines = store.load(format, id).log.split('\n');
+		if (changesFormat(lines) || unsupportedSpecies(lines).length) continue;
+		const megas = megasFromLog(lines);
+		const pair = (['p1', 'p2'] as const).map(s => hindsightTeam(lines, s, { prior, megaStones: megas[s] }));
+		if (pair.every(t => t.length === 6)) teamPairs.push([pair[0]!, pair[1]!]);
+	}
+	console.log(`Teams: ${teamPairs.length} pairs from held-out ${format} replays, each played from both sides`);
+}
+const teamsFor = (g: number) => teamPairs?.[Math.floor(g / 2) % teamPairs.length];
 
 const t0 = performance.now();
 const results: ArenaResult[] = [];
@@ -34,7 +81,7 @@ const report = (r: ArenaResult) => {
 };
 
 if (jobs === 1) {
-	for (let g = 0; g < games; g++) report(playArenaGame({ game: g, vs, solve, preview, vsPreview, vsReplacements, replacements }));
+	for (let g = 0; g < games; g++) report(playArenaGame({ game: g, vs, solve, preview, vsPreview, vsReplacements, replacements, vsSolve, mode, vsMode, teams: teamsFor(g) }));
 } else {
 	console.log(`Playing ${games} games, ${jobs} at a time...`);
 	let next = 0;
@@ -42,7 +89,8 @@ if (jobs === 1) {
 		const w = new Worker(new URL('./arena-worker.ts', import.meta.url), { execArgv: ['--import', 'tsx'] });
 		const feed = () => {
 			if (next >= games) { void w.terminate().then(() => resolve()); return; }
-			w.postMessage({ game: next++, vs, solve, preview, vsPreview, vsReplacements, replacements } satisfies ArenaGame);
+			const g = next++;
+			w.postMessage({ game: g, vs, solve, preview, vsPreview, vsReplacements, replacements, vsSolve, mode, vsMode, teams: teamsFor(g) } satisfies ArenaGame);
 		};
 		w.on('message', (m: ArenaResult | 'ready') => { if (m !== 'ready') report(m); feed(); });
 		w.on('error', reject);

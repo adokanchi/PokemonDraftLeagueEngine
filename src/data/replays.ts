@@ -62,6 +62,26 @@ export interface SiteFeatures {
 	userParam: 'user' | 'username' | null;
 }
 
+/**
+ * Custom rules the game was played with (Showdown announces them in a `|raw|` box at the start):
+ * e.g. ['+Past', '!Obtainable Moves', 'bestof=3'] for a challenge to the format with rules changed.
+ */
+export function customRules(log: string | string[]): string[] {
+	for (const line of Array.isArray(log) ? log : log.split('\n', 200)) {
+		const m = /^\|raw\|.*?custom rules?:<\/strong><\/summary>\s*(.*?)<\/details>/.exec(line);
+		if (m) return m[1]!.split(',').map(r => r.trim()).filter(Boolean);
+	}
+	return [];
+}
+
+/**
+ * Whether the game's custom rules change what's legal or how it plays (unbanned Pokémon, relaxed
+ * move legality...), so it isn't a game of the format. Best-of-N alone doesn't count.
+ */
+export function changesFormat(log: string | string[]): boolean {
+	return customRules(log).some(r => !/^bestof\s*=\s*\d+$/i.test(r));
+}
+
 export class ReplayClient {
 	private readonly site: string;
 	private readonly delay: number;
