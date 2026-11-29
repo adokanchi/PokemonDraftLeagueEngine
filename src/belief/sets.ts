@@ -44,6 +44,8 @@ interface Facts {
 	item?: string;
 	/** Used two different moves in one stint with its own item: not a Choice item. */
 	notChoice?: boolean;
+	/** Moves it can't have (a foe used them under its Imprison). */
+	notMoves?: Set<string>;
 }
 
 /** A hit that tells us something about one of their Pokémon's set. */
@@ -110,7 +112,7 @@ export class OpponentModel {
 		this.illusion = new IllusionTracker({
 			side: opts.side, format: this.format, prior: this.prior, ownTeam: opts.ownTeam,
 			knowledge: opts.knowledge, megaStones: opts.megaStones,
-			onReveal: (e, slot, pZ) => this.onReveal(e.mon, e.type, e.type === 'ability' ? e.ability : e.type === 'item' ? e.item : e.type === 'move' ? e.move : 'yes', pZ),
+			onReveal: (e, slot, pZ) => this.onReveal(e.mon, e.type, e.type === 'ability' ? e.ability : e.type === 'item' ? e.item : e.type === 'move' || e.type === 'notmove' ? e.move : 'yes', pZ),
 		});
 		this.recorder = new HitRecorder(() => this.state, hit => this.onHit(hit));
 		if (opts.ownTeam.some(s => /^Zoroark/.test(s.species))) {
@@ -271,7 +273,7 @@ export class OpponentModel {
 
 	// ---- hard facts --------------------------------------------------------------------------------
 
-	private onReveal(mon: MonState, type: 'ability' | 'item' | 'move' | 'notchoice', value: string, pZ: number) {
+	private onReveal(mon: MonState, type: 'ability' | 'item' | 'move' | 'notchoice' | 'notmove', value: string, pZ: number) {
 		let species: string | undefined;
 		const zoroark = this.illusion.report().zoroark;
 		if (pZ <= CLEAR) species = this.teamForme(mon.teamSpecies);
@@ -282,6 +284,7 @@ export class OpponentModel {
 		let changed = false;
 		if (type === 'move' && !f.moves.has(value) && f.moves.size < 4) { f.moves.add(value); changed = true; }
 		if (type === 'notchoice' && !f.notChoice) { f.notChoice = true; changed = !f.item; }
+		if (type === 'notmove' && !f.moves.has(value) && !f.notMoves?.has(value)) { (f.notMoves ??= new Set()).add(value); changed = true; }
 		if (type === 'ability' && !f.ability && !mon.megaEvolved && !mon.abilityChanged && dex.species.get(species).abilities) {
 			const legal = Object.values(dex.species.get(species).abilities).map(a => toID(a as string));
 			if (legal.includes(value)) { f.ability = value; changed = true; }
@@ -412,7 +415,12 @@ export class OpponentModel {
 		}
 		const known = [...f.moves];
 		const moves = [...known];
-		for (const m of base.moves.map(toID)) if (moves.length < 4 && !moves.includes(m)) moves.push(m);
+		for (const m of base.moves.map(toID)) if (moves.length < 4 && !moves.includes(m) && !f.notMoves?.has(m)) moves.push(m);
+		// Moves ruled out by Imprison: fill the gap from what it can learn.
+		if (f.notMoves?.size && moves.length < Math.min(4, base.moves.length)) {
+			const learn = [...this.uniform.learnset(species)].filter(m => !moves.includes(m) && !f.notMoves!.has(m));
+			while (moves.length < 4 && learn.length) moves.push(learn.splice(Math.floor(this.rng() * learn.length), 1)[0]!);
+		}
 		if (!moves.length) return undefined; // Showdown can't build a Pokémon with no moves
 		const set: PokemonSet = { ...base, name: species, species, item, ability, moves, level: 50, ivs: { hp: 31, atk: 31, def: 31, spa: 31, spd: 31, spe: 31 } } as PokemonSet;
 		const spread = this.spreadFor(set, species);

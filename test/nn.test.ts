@@ -53,7 +53,7 @@ test('self-play games are featurized with the true sets', async () => {
 		for (const e of gameExamples(`selfplay-${seed}`, viewOfLog(b.log).join('\n'), vocab, { teams: teams as never })) {
 			const team = teams[e.side === 'p1' ? 0 : 1]!;
 			for (let i = 0; i < 6; i++) {
-				const want = team[i]!.moves.map(m => vocab.moves.indexOf(toID(m))).sort((x, y) => x - y);
+				const want = team[i]!.moves.map((m: string) => vocab.moves.indexOf(toID(m))).sort((x: number, y: number) => x - y);
 				const got = [...e.features.ints.slice(i * MON_INTS.length + 3, i * MON_INTS.length + 7)].filter(x => x > 0).sort((x, y) => x - y);
 				expect(got).toEqual(want);
 				checked++;
