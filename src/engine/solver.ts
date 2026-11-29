@@ -332,7 +332,46 @@ function netPick(p: Prepared, k: number, side: SideIndex, legal: string[]): stri
 	const own: NetSide = side === p.me ? p.own : { sets: det.teams[sideId], brought: det.teams[sideId].map(s => s.species) };
 	const megas = megaStonesOf({ [sideId]: own.sets, [other]: side === p.me ? det.teams[other] : p.own.sets });
 	const scores = policyScores(p.o.net, det.state, p.battles[k]!, side, own, megas, legal);
-	return legal.map((c, i) => [c, scores[i]!] as const).sort((a, b) => b[1] - a[1]).slice(0, p.o.keep).map(x => x[0]);
+	return diversePick(legal, scores, p.o.keep, p.o.perSlot);
+}
+
+/**
+ * The `keep` joint choices to search, from the network's log-probabilities, without letting
+ * actions that come in one variant crowd out those that come in many. Protect or a switch is a
+ * single option, while an attack is split across targets and Mega, so ranking whole choices
+ * filled the list with Protect/switch combinations and the search never saw an attack.
+ * Instead: per Pokémon, its `perSlot` likeliest actions (move or switch-in, probability summed
+ * over targets and Mega); every combination of those (attack + attack included), each with its
+ * likeliest target/Mega variant, ranked by the actions' summed probabilities.
+ */
+export function diversePick(legal: string[], scores: number[], keep: number, perSlot: number): string[] {
+	if (legal.length <= keep) return legal;
+	const actionOf = (part: string) => /^(move \d|switch \d)/.exec(part)?.[1] ?? part;
+	const parts = legal.map(c => c.split(', ').map(actionOf));
+	const slots = Math.max(...parts.map(p => p.length));
+	const lse = (xs: number[]) => { const m = Math.max(...xs); return m + Math.log(xs.reduce((t, x) => t + Math.exp(x - m), 0)); };
+	const mass: Map<string, number>[] = [];
+	for (let s = 0; s < slots; s++) {
+		const by = new Map<string, number[]>();
+		parts.forEach((p, i) => { const a = p[s]; if (a !== undefined) { const l = by.get(a) ?? []; l.push(scores[i]!); by.set(a, l); } });
+		mass.push(new Map([...by].map(([a, ss]) => [a, lse(ss)] as const).sort((x, y) => y[1] - x[1]).slice(0, perSlot)));
+	}
+	// Best variant of each combination of top actions.
+	const combos = new Map<string, { i: number; value: number }>();
+	parts.forEach((p, i) => {
+		if (!p.every((a, s) => mass[s]!.has(a))) return;
+		const key = p.join(', ');
+		const cur = combos.get(key);
+		if (!cur || scores[i]! > scores[cur.i]!) combos.set(key, { i, value: p.reduce((t, a, s) => t + mass[s]!.get(a)!, 0) });
+	});
+	const picked = [...combos.values()].sort((a, b) => b.value - a.value).slice(0, keep).map(c => c.i);
+	if (picked.length < keep) {
+		for (const i of legal.map((_, j) => j).sort((a, b) => scores[b]! - scores[a]!)) {
+			if (picked.length >= keep) break;
+			if (!picked.includes(i)) picked.push(i);
+		}
+	}
+	return picked.map(i => legal[i]!);
 }
 
 /**
