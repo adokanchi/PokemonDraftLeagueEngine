@@ -62,3 +62,17 @@ test('self-play games are featurized with the true sets', async () => {
 	}
 	expect(checked).toBeGreaterThan(50);
 });
+
+test('network pruning keeps attacks that are split across targets', async () => {
+	const { diversePick } = await import('../src/engine/solver.js');
+	// Per Pokémon: Protect 0.3, one switch 0.2, three attacks 0.5 in total, each split over 2 targets.
+	const opts: [string, number][] = [['move 4', 0.3], ['switch 3', 0.2], ...[1, 2, 3].flatMap(m => [1, 2].map(t => [`move ${m} ${t}`, m === 1 ? 0.1 : 0.075] as [string, number]))];
+	const legal: string[] = [], scores: number[] = [];
+	for (const [x, px] of opts) for (const [y, py] of opts) { if (x === y && x.startsWith('switch')) continue; legal.push(`${x}, ${y}`); scores.push(Math.log(px * py)); }
+	const picked = diversePick(legal, scores, 12, 4);
+	const attacks = (c: string) => c.split(', ').filter(p => /^move [123]/.test(p)).length;
+	expect(picked.some(c => attacks(c) === 2)).toBe(true); // both attack
+	expect(picked.some(c => c.startsWith('move 1'))).toBe(true); // first Pokémon attacks
+	expect(picked.some(c => c.endsWith('switch 3') || c.startsWith('switch 3'))).toBe(true); // switches kept too
+	expect(picked).toHaveLength(12);
+});
