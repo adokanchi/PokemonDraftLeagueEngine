@@ -17,6 +17,7 @@ import type { SolveInput } from '../engine/solver.js';
 import type { SlotLabel } from './positions.js';
 import type { Battle } from '../showdown.js';
 import { resolveFormat } from '../config.js';
+import { changesFormat } from './replays.js';
 
 const baseId = (species: string) => toID(resolveFormat().dex.species.get(species).baseSpecies || species);
 
@@ -86,6 +87,7 @@ export function hindsightTeam(lines: string[], side: SideId, opts: { prior?: Set
  */
 export function benchInput(lines: string[], turn: number, side: SideId, opts: { prior?: SetPrior; samples?: number; keep?: number; seed?: number; net?: string; value?: 'net' | 'heuristic'; prune?: 'net' | 'search' } = {}):
 	{ input: SolveInput } | { skip: string } {
+	if (changesFormat(lines)) return { skip: 'custom rules' };
 	if (unsupportedSpecies(lines).length) return { skip: 'species not in the format' };
 	const megas = megasFromLog(lines);
 	const ownTeam = hindsightTeam(lines, side, { prior: opts.prior, megaStones: megas[side], seed: opts.seed });

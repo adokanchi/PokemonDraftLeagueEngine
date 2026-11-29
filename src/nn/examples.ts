@@ -10,6 +10,7 @@
 import { BattleLogParser } from '../state/parser.js';
 import { labelLog, type SlotLabel, type TurnLabel } from '../data/positions.js';
 import { hindsightTeam, megasFromLog, unsupportedSpecies } from '../data/bench.js';
+import { changesFormat } from '../data/replays.js';
 import type { SetPrior } from '../data/priors.js';
 import { makeRng } from '../sim/play.js';
 import { resolveFormat } from '../config.js';
@@ -60,7 +61,7 @@ export function encodeSlot(l: SlotLabel | null | undefined, slot: number, f: Fea
 export function gameExamples(id: string, log: string, vocab: Vocab, opts: { prior?: SetPrior } = {}): Example[] {
 	const lines = log.split('\n');
 	const labels = labelLog(lines);
-	if (!labels.winner || unsupportedSpecies(lines).length) return [];
+	if (!labels.winner || changesFormat(lines) || unsupportedSpecies(lines).length) return [];
 	const megas = megasFromLog(lines);
 	const byTurn = new Map<string, TurnLabel>(labels.turns.map(t => [`${t.turn}${t.side}`, t]));
 	// Hindsight: own sets, and which of them were brought (seen at any point).

@@ -10,7 +10,7 @@
  */
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { REPLAY_DIR, ReplayStore } from '../src/data/replays.js';
+import { REPLAY_DIR, ReplayStore, changesFormat } from '../src/data/replays.js';
 import { parseBattleLog } from '../src/state/parser.js';
 import { knowledgeFromState } from '../src/state/knowledge.js';
 
@@ -31,7 +31,9 @@ for (const format of formats) {
 	const failures: string[] = [];
 	const species: Record<string, Tally> = {};
 	let oldest = Infinity, newest = 0;
+	let custom = 0;
 	for (const r of store.all(format)) {
+		if (changesFormat(r.log)) { custom++; continue; }
 		n++;
 		oldest = Math.min(oldest, r.uploadtime); newest = Math.max(newest, r.uploadtime);
 		if (r.rating) ratings.push(r.rating);
@@ -64,6 +66,7 @@ for (const format of formats) {
 	const q = (f: number) => ratings[Math.floor(f * (ratings.length - 1))];
 	const day = (t: number) => new Date(t * 1000).toISOString().slice(0, 10);
 	console.log(`\n== ${format}: ${n} replays (${day(oldest)} to ${day(newest)})`);
+	if (custom) console.log(`   skipped ${custom} played with custom rules that change the format (e.g. +Past)`);
 	console.log(`   parsed ${n - failed}${failed ? `, FAILED ${failed}` : ''}; ${unfinished} without a result; ${noPreview} sides without a full team preview; ${((turns / Math.max(1, n - failed))).toFixed(1)} turns on average`);
 	if (ratings.length) console.log(`   rated ${ratings.length}: median ${q(0.5)}, 10th-90th percentile ${q(0.1)}-${q(0.9)}, top ${ratings[ratings.length - 1]}`);
 	for (const f of failures) console.log(`   parse failure ${f}`);

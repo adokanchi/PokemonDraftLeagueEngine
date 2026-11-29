@@ -11,7 +11,7 @@
 import { createWriteStream, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { createGzip } from 'node:zlib';
-import { REPLAY_DIR, ReplayStore } from '../src/data/replays.js';
+import { changesFormat, REPLAY_DIR, ReplayStore } from '../src/data/replays.js';
 import { labelLog } from '../src/data/positions.js';
 
 const args = process.argv.slice(2);
@@ -32,7 +32,9 @@ for (const format of formats) {
 	let unplayed = 0;
 	let games = 0, noWinner = 0, failed = 0, slots = 0, labelled = 0, switches = 0, replacements = 0;
 	const whys: Record<string, number> = {};
+	let custom = 0;
 	for (const r of store.all(format)) {
+		if (changesFormat(r.log)) { custom++; continue; }
 		try {
 			const g = labelLog(r.log);
 			if (!g.winner) { noWinner++; continue; }
@@ -62,6 +64,6 @@ for (const format of formats) {
 	await done;
 	console.log(`${format}: ${games} games → ${file}`);
 	console.log(`  ${slots} slot-turns, ${(100 * labelled / Math.max(1, slots)).toFixed(1)}% labelled (${switches} switches), ${replacements} faint replacements`);
-	console.log(`  skipped: ${noWinner} without a result, ${failed} failed; ${unplayed} games ended on a turn that never ran (forfeit/timer)`);
+	console.log(`  skipped: ${custom} with custom rules (e.g. +Past), ${noWinner} without a result, ${failed} failed; ${unplayed} games ended on a turn that never ran (forfeit/timer)`);
 	console.log('  unlabelled:', whys);
 }
