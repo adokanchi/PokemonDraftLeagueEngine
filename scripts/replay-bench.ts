@@ -108,7 +108,14 @@ const started = Date.now();
 try {
 	for (const c of picked) {
 		const lines = store.load(format, c.id).log.split('\n');
-		const setup = benchInput(lines, c.turn, c.side, { prior, samples, keep, seed, net, value, prune });
+		let setup: ReturnType<typeof benchInput>;
+		try {
+			setup = benchInput(lines, c.turn, c.side, { prior, samples, keep, seed, net, value, prune });
+		} catch (e) {
+			failed++;
+			if (failed <= 5) console.warn(`  ${c.id} turn ${c.turn}: ${(e as Error).message.split('\n')[0]}`);
+			continue;
+		}
 		if ('skip' in setup) { skipped++; skips[setup.skip] = (skips[setup.skip] ?? 0) + 1; continue; }
 		let res: Pick<SolveResult, 'options' | 'reference' | 'value' | 'ms'>;
 		try {

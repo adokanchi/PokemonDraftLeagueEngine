@@ -23,7 +23,7 @@ import { defaultThreads } from '../src/engine/pool.js';
 import { playArenaGame, type ArenaGame, type ArenaResult } from '../src/engine/arena.js';
 import { REPLAY_DIR, ReplayStore } from '../src/data/replays.js';
 import { isHeldOut } from '../src/data/positions.js';
-import { hindsightTeam, megasFromLog } from '../src/data/bench.js';
+import { hindsightTeam, megasFromLog, unsupportedSpecies } from '../src/data/bench.js';
 import { loadPrior } from '../src/data/priors.js';
 import { makeRng } from '../src/sim/play.js';
 import type { PokemonSet } from '../src/showdown.js';
@@ -64,6 +64,7 @@ if (strOpt('teams') === 'replays') {
 	for (const id of ids) {
 		if (teamPairs.length * 2 >= games) break;
 		const lines = store.load(format, id).log.split('\n');
+		if (unsupportedSpecies(lines).length) continue;
 		const megas = megasFromLog(lines);
 		const pair = (['p1', 'p2'] as const).map(s => hindsightTeam(lines, s, { prior, megaStones: megas[s] }));
 		if (pair.every(t => t.length === 6)) teamPairs.push([pair[0]!, pair[1]!]);

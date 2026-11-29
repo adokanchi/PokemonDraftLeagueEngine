@@ -22,6 +22,22 @@ const baseId = (species: string) => toID(resolveFormat().dex.species.get(species
 
 const other = (s: SideId): SideId => (s === 'p1' ? 'p2' : 'p1');
 
+/**
+ * Previewed species the format doesn't have (no moves they could know), e.g. a Pokémon left over
+ * from a format change mid-season. Their games can't be rebuilt.
+ */
+export function unsupportedSpecies(lines: string[]): string[] {
+	const dex = resolveFormat().dex as unknown as { species: { get(s: string): { id: string; exists: boolean }; getMovePool(id: string): Set<string> } };
+	const out = new Set<string>();
+	for (const line of lines) {
+		const m = /^\|poke\|p[12]\|([^,|]+)/.exec(line);
+		if (!m) continue;
+		const sp = dex.species.get(m[1]!);
+		if (!sp.exists || dex.species.getMovePool(sp.id).size === 0) out.add(m[1]!);
+	}
+	return [...out];
+}
+
 /** Team species -> Mega Stone, for every Pokémon that Mega Evolved in the log. */
 export function megasFromLog(lines: string[]): Record<SideId, Record<string, string>> {
 	const out: Record<SideId, Record<string, string>> = { p1: {}, p2: {} };
@@ -70,6 +86,7 @@ export function hindsightTeam(lines: string[], side: SideId, opts: { prior?: Set
  */
 export function benchInput(lines: string[], turn: number, side: SideId, opts: { prior?: SetPrior; samples?: number; keep?: number; seed?: number; net?: string; value?: 'net' | 'heuristic'; prune?: 'net' | 'search' } = {}):
 	{ input: SolveInput } | { skip: string } {
+	if (unsupportedSpecies(lines).length) return { skip: 'species not in the format' };
 	const megas = megasFromLog(lines);
 	const ownTeam = hindsightTeam(lines, side, { prior: opts.prior, megaStones: megas[side], seed: opts.seed });
 	if (ownTeam.length < 4) return { skip: 'own team incomplete' };
