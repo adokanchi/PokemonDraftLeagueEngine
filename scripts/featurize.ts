@@ -93,9 +93,10 @@ let processed = 0;
 for (let g = k; g < ids.length; g += n) {
 	const id = ids[g]!;
 	if (++processed % 50 === 0) process.send?.({ done: processed });
-	let ex;
+	let ex, replay;
 	try {
-		ex = gameExamples(id, store.load(format, id).log, vocab, { prior });
+		replay = store.load(format, id);
+		ex = gameExamples(id, replay.log, vocab, { prior, teams: replay.teams });
 	} catch (e) {
 		stats.failed++;
 		if (stats.failed <= 3) console.warn(`${id}: ${(e as Error).message.split('\n')[0]}`);
@@ -104,8 +105,9 @@ for (let g = k; g < ids.length; g += n) {
 	if (!ex.length) continue;
 	stats.games++;
 	stats.skippedSides += 2 - new Set(ex.map(e => e.side)).size;
-	const r = (store.load(format, id) as { rating?: number }).rating ?? 0;
-	const held = isHeldOut(id) ? 1 : 0;
+	const r = replay?.rating ?? 0;
+	// Self-play games are never held out (held-out games are for comparing with players).
+	const held = isHeldOut(id) && !replay?.teams ? 1 : 0;
 	for (const e of ex) {
 		writeSync(files.ints, Buffer.from(e.features.ints.buffer));
 		writeSync(files.floats, Buffer.from(Int8Array.from(e.features.floats, x => Math.round(Math.max(-1, Math.min(1, x)) * 127)).buffer));

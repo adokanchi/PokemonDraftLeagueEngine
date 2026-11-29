@@ -30,7 +30,9 @@ export type ParserEvent =
 	| { type: 'item'; mon: MonState; item: string; how: 'held' | 'lost' }
 	| { type: 'move'; mon: MonState; move: string }
 	/** It used a second, different move without switching out or its item changing: not holding a Choice item. */
-	| { type: 'notchoice'; mon: MonState };
+	| { type: 'notchoice'; mon: MonState }
+	/** A foe used this move while it had Imprison up: it doesn't know the move. */
+	| { type: 'notmove'; mon: MonState; move: string };
 
 export interface ParseOptions {
 	/** Called whenever an ability/item/move is revealed for a Pokémon (repeats included). */
@@ -688,6 +690,12 @@ export class BattleLogParser {
 					&& !user.stint.itemChangedSinceMove && !st.field.pseudoWeather.magicroom && !user.volatiles.embargo && user.ability !== 'klutz'
 					&& Object.keys(user.stint.moves).some(m => m !== id)) {
 					this.opts.onEvent?.({ type: 'notchoice', mon: user });
+				}
+				// Imprison stops foes using any move the Imprison user knows: a move used under it rules it out.
+				if (!user.transformedInto && id !== 'struggle') {
+					for (const foe of st.sides[user.side === 'p1' ? 'p2' : 'p1'].pokemon) {
+						if (foe.activeSlot !== null && !foe.fainted && foe.volatiles.imprison && !foe.transformedInto) this.opts.onEvent?.({ type: 'notmove', mon: foe, move: id });
+					}
 				}
 				user.lastMove = id;
 				user.lastMoveTurn = st.turn;

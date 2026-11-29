@@ -50,13 +50,13 @@ export function leafState(root: KnownBattleState, battle: Battle, me: SideId): K
 export interface NetSide {
 	/** That side's sets (all six if known, else the four brought). */
 	sets: PokemonSet[];
-	/** Team species ids that side brought. */
+	/** Team species that side brought (not shown to the network since layout v2: it only sees what's been seen so far). */
 	brought: string[];
 }
 
 export function features(state: KnownBattleState, me: SideId, own: NetSide, megaStones: Record<SideId, Record<string, string>>): Features {
 	return featurize({
-		state, me, ownSets: ownSetsFor(state, me, own.sets), ownBrought: new Set(own.brought.map(toID)), megaStones, vocab: theVocab(),
+		state, me, ownSets: ownSetsFor(state, me, own.sets), megaStones, vocab: theVocab(),
 	});
 }
 

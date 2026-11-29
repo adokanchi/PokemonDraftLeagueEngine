@@ -62,6 +62,7 @@ from your main Showdown account, so import them there once.
 | `npm run featurize` | Build the neural network training data from saved replays into `data/features/<format>/` (read it with `python python/dataset.py DIR`) |
 | `npm run check-net -- models/v1 DATA_DIR` | Check an exported network runs in the engine with the same outputs as in Python, and time it |
 | `npm run arena -- 40 --vs self --net models/v1` | The search using the network (its P(win) for positions, its policy to pick the options searched) against the hand-written search; `--policy` plays the network's own choice with no search; `--value`/`--prune net\|heuristic\|search` pick the parts; `--vs-net` etc. for the opponent |
+| `npm run selfplay -- --games 2000 --net models/v2` | The engine against itself on teams from training replays, saved like replays with both true sets (`data/selfplay/`), for training on its own games |
 | `npm run preview-bench -- --net models/v1` | Team preview on held-out replays: how often the network, the preview solver, species lead rates and random put the leads players chose on top |
 | `npm run arena -- 100 --vs self --teams replays --preview net --preview-net models/v1` | Network team preview against the preview solver (same turn search on both sides) |
 | `npm run replay-bench -- --net models/v1` | The benchmark with the network in the search, plus a row for the network's own choice |
@@ -99,6 +100,35 @@ baselines, and how well it predicts the winner. Options: `--epochs`, `--batch`, 
 `--layers` (size), `--loser-weight` (how much the loser's choices count), `--min-rating`.
 `export.py` writes `model.onnx` for the engine (needs `onnx` and `onnxscript`, in
 `requirements.txt`).
+
+### Desktop run checklist (input layout v2)
+
+1. Set up: `git clone --recursive https://github.com/adokanchi/PokemonDraftLeagueEngine`, then
+   `npm install` and `npm run setup` (or `git pull` and the same two commands in an existing copy).
+2. Copy `data/replays/` and `data/usage/` from the laptop (or `npm run fetch-usage`, and
+   `npm run fetch-replays`, which takes hours; afterwards it only fetches new games, so it's also
+   how to top up).
+3. `npm run featurize` (rebuilds the data in layout v2; ~10 min).
+4. GPU PyTorch: `pip install torch --index-url https://download.pytorch.org/whl/cu128` and
+   `pip install -r python/requirements.txt`; check with
+   `python -c "import torch; print(torch.cuda.is_available())"` (should print True).
+5. Train: `python python/train.py data/features/gen9championsvgc2026regmc --out models/v2 --epochs 15`
+   (default size: `--d 256 --layers 4`; try `--d 384 --layers 6` too if there's time).
+6. `python python/export.py models/v2/model.pt data/features/gen9championsvgc2026regmc`, then
+   `npm run check-net -- models/v2 data/features/gen9championsvgc2026regmc`.
+7. While the GPU trains, the CPU can play self-play games for the next round:
+   `npm run selfplay -- --games 5000 --net models/v1-or-v2` (engine vs itself on teams from training
+   replays, saved with the true sets in `data/selfplay/`; needs a layout-v2 model, so start it once
+   step 6 is done). Then `npm run featurize -- --dir data/selfplay --out data/features-selfplay` and
+   train on both: `python python/train.py data/features/gen9championsvgc2026regmc data/features-selfplay/gen9championsvgc2026regmc --out models/v3`.
+8. Measure: `npm run replay-bench -- --n 2000 --net models/v2 --policy-only`, and
+   `npm run arena -- 200 --vs self --teams replays --net models/v2 --value heuristic` (and without
+   `--value heuristic`). `npm run bench` measures the desktop's simulation speed.
+
+Models trained on layout v1 (`models/v1`) are refused by the engine: v1 marked our Pokémon as brought if
+they appeared at any point in the game, which told the network about the future. v2 marks only what has
+been seen so far. With v2 the network can't tell which four you brought before they appear, so network
+team preview (`--preview net`) only has the leads to go on; keep the preview solver for brings.
 
 ## Layout
 

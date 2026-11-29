@@ -12,6 +12,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
+import type { PokemonSet } from '../showdown.js';
 
 export const REPLAY_DIR = join(process.cwd(), 'data', 'replays');
 export const REPLAY_SITE = 'https://replay.pokemonshowdown.com';
@@ -29,6 +30,8 @@ export interface ReplayEntry {
 
 export interface Replay extends ReplayEntry {
 	log: string;
+	/** Self-play games (npm run selfplay): both sides' true sets, p1's then p2's, in team order. */
+	teams?: [PokemonSet[], PokemonSet[]];
 }
 
 export type Fetcher = (url: string) => Promise<{ ok: boolean; status: number; text(): Promise<string> }>;

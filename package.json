@@ -34,7 +34,8 @@
 		"replay-bench": "tsx scripts/replay-bench.ts",
 		"featurize": "tsx scripts/featurize.ts",
 		"check-net": "tsx scripts/check-net.ts",
-		"preview-bench": "tsx scripts/preview-bench.ts"
+		"preview-bench": "tsx scripts/preview-bench.ts",
+		"selfplay": "tsx scripts/selfplay.ts"
 	},
 	"devDependencies": {
 		"@types/node": "^22.10.0",

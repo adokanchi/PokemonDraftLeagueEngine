@@ -8,6 +8,7 @@ import { randomTeam } from '../../test/helpers.js';
 import { OracleGreedyBot, SolverBot } from './bots.js';
 import type { SolveOptions } from './solver.js';
 import type { PokemonSet } from '../showdown.js';
+import { viewOfLog } from '../state/parser.js';
 
 export interface ArenaGame {
 	game: number;
@@ -30,6 +31,8 @@ export interface ArenaGame {
 	vsMode?: 'search' | 'policy';
 	/** Teams for p1 and p2 (default: random teams). */
 	teams?: [PokemonSet[], PokemonSet[]];
+	/** Return the game's spectator log and both teams (self-play data). */
+	record?: boolean;
 }
 
 export interface ArenaResult {
@@ -38,15 +41,21 @@ export interface ArenaResult {
 	turns: number;
 	/** Milliseconds per solver decision. */
 	timings: number[];
+	/** With `record`: the spectator log and both teams (p1, p2). */
+	record?: { log: string; teams: [PokemonSet[], PokemonSet[]] };
 }
 
-export function playArenaGame({ game: g, vs, solve, preview, vsPreview, vsReplacements, replacements, vsSolve, mode, vsMode, teams, previewNet, vsPreviewNet }: ArenaGame): ArenaResult {
+export function playArenaGame({ game: g, vs, solve, preview, vsPreview, vsReplacements, replacements, vsSolve, mode, vsMode, teams, previewNet, vsPreviewNet, record }: ArenaGame): ArenaResult {
 	const solverSide = g % 2;
 	const bot = new SolverBot({ solve, seed: g + 1, preview, previewNet, replacements, mode });
 	const opponent: Policy = vs === 'greedy' ? new OracleGreedyBot(3, g) : vs === 'self' ? new SolverBot({ solve: vsSolve ?? solve, seed: g + 1001, preview: vsPreview, previewNet: vsPreviewNet, replacements: vsReplacements, mode: vsMode }) : new RandomPolicy(makeRng(g));
 	const policies: [Policy, Policy] = solverSide === 0 ? [bot, opponent] : [opponent, bot];
-	const battle = createBattle({ p1: { name: 'A', team: teams?.[0] ?? randomTeam(10000 + g * 2) }, p2: { name: 'B', team: teams?.[1] ?? randomTeam(10001 + g * 2) }, seed: g + 1, keepLog: true });
+	const t1 = teams?.[0] ?? randomTeam(10000 + g * 2), t2 = teams?.[1] ?? randomTeam(10001 + g * 2);
+	const battle = createBattle({ p1: { name: 'A', team: t1 }, p2: { name: 'B', team: t2 }, seed: g + 1, keepLog: true });
 	const res = playOut(battle, policies, 100);
 	const me = solverSide === 0 ? 'A' : 'B';
-	return { game: g, result: !res.winner ? 'tied' : res.winner === me ? 'won' : 'lost', turns: res.turns, timings: bot.timings };
+	return {
+		game: g, result: !res.winner ? 'tied' : res.winner === me ? 'won' : 'lost', turns: res.turns, timings: bot.timings,
+		record: record ? { log: viewOfLog(battle.log).join('\n'), teams: [t1, t2] } : undefined,
+	};
 }

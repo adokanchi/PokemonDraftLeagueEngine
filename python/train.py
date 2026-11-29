@@ -2,6 +2,7 @@
 
     python python/train.py data/features/gen9championsvgc2026regmc --out models/v1
     python python/train.py DIR --epochs 20 --batch 2048 --d 384 --layers 6 --loser-weight 0.3
+    python python/train.py REPLAYS_DIR SELFPLAY_DIR --out models/v3     # several datasets together
 
 Splits: held-out games (meta held_out, about 1 in 20) are only used for the final report; 2% of
 the remaining games are a validation set that picks the best epoch.
@@ -33,7 +34,7 @@ from model import Net, load_properties, save  # noqa: E402
 
 def parse():
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    a.add_argument("data")
+    a.add_argument("data", nargs="+", help="one or more featurize output directories (same layout)")
     a.add_argument("--out", default="models/latest")
     a.add_argument("--epochs", type=int, default=12)
     a.add_argument("--batch", type=int, default=1024)
@@ -63,6 +64,31 @@ class Data:
 
     def batch(self, idx):
         return self.ints[idx], self.floats[idx].float() / 127, self.labels[idx]
+
+
+def load_all(paths):
+    """Several datasets as one (game indices offset so they stay distinct)."""
+    parts = [load_dataset(p, raw=True) for p in paths]
+    d = parts[0]
+    for p, other in zip(paths[1:], parts[1:]):
+        for k in ("version", "mon_ints", "mon_floats", "global_floats", "vocab_sizes"):
+            if other.layout[k] != d.layout[k]:
+                raise SystemExit(f"{p} has a different {k} from {paths[0]}: rebuild both with the same featurize")
+    if len(parts) > 1:
+        for p, x in zip(paths, parts):
+            print(f"  {p}: {len(x.labels)} positions from {len(x.games)} games")
+        offsets = np.cumsum([0] + [len(x.games) for x in parts[:-1]])
+        metas = []
+        for off, x in zip(offsets, parts):
+            m = x.meta.copy()
+            m[:, 0] += off
+            metas.append(m)
+        d.ints = np.concatenate([x.ints for x in parts])
+        d.floats = np.concatenate([x.floats for x in parts])
+        d.labels = np.concatenate([x.labels for x in parts])
+        d.meta = np.concatenate(metas)
+        d.games = [g for x in parts for g in x.games]
+    return d
 
 
 def losses(model, ints, floats, labels, loser_weight, can_mega_col):
@@ -194,11 +220,11 @@ def main():
     torch.manual_seed(args.seed)
     np.random.seed(args.seed)
     device = ("cuda" if torch.cuda.is_available() else "cpu") if args.device == "auto" else args.device
-    d = load_dataset(args.data, raw=True)
+    d = load_all(args.data)
     if args.max_rows:
         for k in ("ints", "floats", "labels", "meta"):
             setattr(d, k, getattr(d, k)[: args.max_rows])
-    props = load_properties(args.data)
+    props = load_properties(args.data[0])
     layout = d.layout
     can_mega_col = layout["mon_floats"].index("can_mega")
 
@@ -208,6 +234,8 @@ def main():
     if args.min_rating:
         train &= d.meta[:, 3] >= args.min_rating
     train_rows, val_rows, test_rows = (np.nonzero(x)[0] for x in (train, val, held))
+    if not len(val_rows):  # tiny datasets (--max-rows): validate on a slice of training rows
+        val_rows = train_rows[: max(1, len(train_rows) // 20)]
     print(f"{len(d.labels)} positions: {len(train_rows)} train, {len(val_rows)} validation, {len(test_rows)} held out; device {device}")
 
     data = Data(d, device)

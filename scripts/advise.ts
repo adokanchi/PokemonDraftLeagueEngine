@@ -13,6 +13,8 @@
  *   --threads N        worker threads for the search (default: all hardware threads but one; 1 = no workers)
  *   --their-roster FILE[:key]  their roster (JSON/txt) so drafted Mega stones are known
  *   --samples N --keep N       search budget (defaults 6 and 12; larger = slower, steadier)
+ *   --net DIR                  use a trained network (e.g. models/v2) in the search: it picks the options
+ *                              searched (--prune net|search) and scores positions (--value net|heuristic)
  */
 import { readFileSync } from 'node:fs';
 import { toTeam } from '../src/sim/battle.js';
@@ -26,7 +28,7 @@ import type { SideId } from '../src/state/types.js';
 
 const args = process.argv.slice(2);
 const opt = (name: string) => { const i = args.indexOf(`--${name}`); return i >= 0 ? args[i + 1] : undefined; };
-const valueFlags = new Set(['--as', '--team', '--turn', '--bring', '--their-roster', '--samples', '--keep', '--zoroark', '--threads']);
+const valueFlags = new Set(['--as', '--team', '--turn', '--bring', '--their-roster', '--samples', '--keep', '--zoroark', '--threads', '--net', '--value', '--prune']);
 const file = args.find((a, i) => !a.startsWith('--') && !valueFlags.has(args[i - 1] ?? ''));
 const me = opt('as') as SideId | undefined;
 const teamFile = opt('team');
@@ -84,7 +86,9 @@ if (!zArg) {
 	}
 }
 const threads = Number(opt('threads') ?? defaultThreads());
-const input = { state, me, myTeam, model, options: { samples, keep }, ownZoroark };
+const net = opt('net');
+const netOptions = net ? { net, value: opt('value') as 'net' | 'heuristic' | undefined, prune: opt('prune') as 'net' | 'search' | undefined } : {};
+const input = { state, me, myTeam, fullTeam: ownTeam, model, options: { samples, keep, ...netOptions }, ownZoroark };
 let res;
 if (threads > 1) {
 	const pool = await SearchPool.start(threads);

@@ -92,7 +92,7 @@ export const CONDITIONS = ['tailwind', 'reflect', 'lightscreen', 'auroraveil', '
 const TIMED = 6;
 
 export const MON_INTS = ['species', 'item', 'ability', 'move1', 'move2', 'move3', 'move4', 'status', 'position'] as const;
-/** position: 0 not known to be brought, 1 in the back, 2 active slot a, 3 active slot b, 4 fainted. */
+/** position: 0 not seen yet, 1 seen and in the back, 2 active slot a, 3 active slot b, 4 fainted. */
 export const MON_FLOATS = [
 	'hp', ...BOOSTS.map(b => `boost_${b}`), 'mega_evolved', 'can_mega', 'item_revealed', 'item_lost', 'ability_revealed',
 	'move1_revealed', 'move2_revealed', 'move3_revealed', 'move4_revealed',
@@ -105,6 +105,8 @@ export const GLOBAL_FLOATS = [
 	...(['me', 'foe'] as const).flatMap(s => [...CONDITIONS.map(c => `${s}_${c}`), ...CONDITIONS.slice(0, TIMED).map(c => `${s}_${c}_turns`), `${s}_mega_used`, `${s}_remaining`]),
 ] as const;
 export const TOKENS = 12;
+/** Bumped whenever the meaning of an input changes: a network only works with the layout it was trained on. */
+export const LAYOUT_VERSION = 2;
 
 export interface Features {
 	/** TOKENS × MON_INTS */
@@ -122,8 +124,6 @@ export interface FeaturizeInput {
 	me: SideId;
 	/** Our sets, in our preview order. Their move order is the order of the move ids. */
 	ownSets: PokemonSet[];
-	/** Our Pokémon known to be brought (team species ids). Default: those seen so far. */
-	ownBrought?: Set<string>;
 	/** Team species -> Mega Stone, per side (drafted Megas are public). */
 	megaStones?: Partial<Record<SideId, Record<string, string>>>;
 	vocab: Vocab;
@@ -168,7 +168,10 @@ export function featurize(input: FeaturizeInput): Features {
 		}
 		for (let k = 0; k < 4; k++) ints[I + 3 + k] = moves[k] ? vocab.id('moves', moves[k]) : own ? 0 : UNKNOWN;
 		ints[I + 7] = STATUSES.indexOf(mon?.status ?? '');
-		const brought = own ? (input.ownBrought?.has(toID(species)) ?? !!mon?.seen) : !!mon?.seen;
+		// "Brought" means seen so far, for both sides. (Layout v1 marked our own Pokémon brought if they
+		// appeared at any point in the game: that told the network about the future, e.g. a back
+		// Pokémon that never comes in means a short game, and it learned that instead of the position.)
+		const brought = !!mon?.seen;
 		ints[I + 8] = mon?.fainted ? 4 : mon?.activeSlot === 0 ? 2 : mon?.activeSlot === 1 ? 3 : brought ? 1 : 0;
 		if (own && mon?.activeSlot != null) ownMoves[mon.activeSlot] = moves;
 
@@ -238,7 +241,7 @@ export const TARGET_UNKNOWN = -1;
 
 export function layout(vocab: Vocab) {
 	return {
-		version: 1,
+		version: LAYOUT_VERSION,
 		tokens: TOKENS,
 		mon_ints: MON_INTS, mon_floats: MON_FLOATS, global_floats: GLOBAL_FLOATS,
 		vocab_sizes: { species: vocab.species.length, moves: vocab.moves.length, items: vocab.items.length, abilities: vocab.abilities.length },

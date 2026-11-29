@@ -176,3 +176,30 @@ test('"not Choice-locked" evidence is never wrong, and hindsight teams respect t
 	expect(fired).toBeGreaterThan(500);
 	expect(wrong).toBe(0);
 }, 300_000);
+
+test('a move used under a foe\'s Imprison is never one the Imprison user knows', async () => {
+	const { BattleLogParser } = await import('../src/state/parser.js');
+	const { createBattle } = await import('../src/sim/battle.js');
+	const { randomTeam } = await import('./helpers.js');
+	let fired = 0, wrong = 0;
+	for (let seed = 1; seed <= 60; seed++) {
+		const a = randomTeam(seed * 2), b = randomTeam(seed * 2 + 1);
+		a[0] = { name: 'Farigiraf', species: 'Farigiraf', item: 'Sitrus Berry', ability: 'Armor Tail', moves: ['Imprison', 'Protect', 'Psychic', 'Hyper Voice'], nature: 'Bold', evs: { hp: 32, atk: 0, def: 32, spa: 2, spd: 0, spe: 0 }, ivs: { hp: 31, atk: 31, def: 31, spa: 31, spd: 31, spe: 31 }, level: 50, gender: '' } as never;
+		const bt = createBattle({ p1: { name: 'A', team: a }, p2: { name: 'B', team: b }, seed, keepLog: true });
+		const rng = makeRng(seed);
+		while (!bt.ended && bt.turn < 30) for (const s of sidesNeedingChoice(bt)) {
+			const o = legalChoices(bt, s);
+			const imp = s === 0 ? o.find(c => /^move 1/.test(c)) : undefined;
+			submit(bt, s, imp && rng() < 0.7 ? imp : o[Math.floor(rng() * o.length)]!);
+			if (bt.ended) break;
+		}
+		const p = new BattleLogParser({ onEvent: e => {
+			if (e.type !== 'notmove') return;
+			fired++;
+			if ((e.mon.side === 'p1' ? a : b).find(s => s.species === e.mon.teamSpecies)?.moves.map(toID).includes(e.move as never)) wrong++;
+		} });
+		for (const l of viewOfLog(bt.log)) p.feed(l);
+	}
+	expect(fired).toBeGreaterThan(100);
+	expect(wrong).toBe(0);
+}, 300_000);

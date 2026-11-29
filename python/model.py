@@ -160,7 +160,8 @@ class Net(nn.Module):
         own_h = h_mon[:, :6].unsqueeze(1).expand(-1, 2, -1, -1)
         switch_logits = self.switch_head(torch.cat([h_rep.expand(-1, -1, 6, -1), own_h], -1)).squeeze(-1)
         legal_move = mv_act >= 2
-        legal_switch = (own_pos == 1).unsqueeze(1).expand(-1, 2, -1)
+        # Any of ours not on the field or fainted (layout v2: a back Pokémon not seen yet is position 0).
+        legal_switch = (((own_pos == 0) | (own_pos == 1)) & (sp[:, :6] > 0)).unsqueeze(1).expand(-1, 2, -1)
         logits = torch.cat([move_logits, switch_logits], -1)
         legal = torch.cat([legal_move, legal_switch], -1) & own_exists.unsqueeze(-1)
         out["action"] = logits.masked_fill(~legal, -1e4)

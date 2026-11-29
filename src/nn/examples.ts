@@ -58,24 +58,20 @@ export function encodeSlot(l: SlotLabel | null | undefined, slot: number, f: Fea
 	return [idx, target, l.mega ? 1 : 0];
 }
 
-export function gameExamples(id: string, log: string, vocab: Vocab, opts: { prior?: SetPrior } = {}): Example[] {
+export function gameExamples(id: string, log: string, vocab: Vocab, opts: { prior?: SetPrior; teams?: [PokemonSet[], PokemonSet[]] } = {}): Example[] {
 	const lines = log.split('\n');
 	const labels = labelLog(lines);
 	if (!labels.winner || changesFormat(lines) || unsupportedSpecies(lines).length) return [];
 	const megas = megasFromLog(lines);
 	const byTurn = new Map<string, TurnLabel>(labels.turns.map(t => [`${t.turn}${t.side}`, t]));
-	// Hindsight: own sets, and which of them were brought (seen at any point).
-	const end = new BattleLogParser();
-	for (const l of lines) end.feed(l);
-	const own: Partial<Record<SideId, { sets: PokemonSet[]; brought: Set<string> }>> = {};
+	// Hindsight: own sets (what each side revealed over the whole game, plus the prior).
+	const own: Partial<Record<SideId, { sets: PokemonSet[] }>> = {};
 	for (const side of ['p1', 'p2'] as const) {
-		const sets = hindsightTeam(lines, side, { prior: opts.prior, megaStones: megas[side] });
+		// Self-play games carry the true sets; replays get hindsight guesses.
+		const sets = opts.teams ? opts.teams[side === 'p1' ? 0 : 1] : hindsightTeam(lines, side, { prior: opts.prior, megaStones: megas[side] });
 		if (sets.length < 4 || sets.some(s => /^Zoroark/.test(s.species))) continue;
 		const rng = makeRng(hash(`${id}:${side}`));
-		own[side] = {
-			sets: sets.map(s => ({ ...s, moves: shuffled(s.moves, rng) })),
-			brought: new Set(end.state.sides[side].pokemon.filter(m => m.seen).map(m => toID(m.teamSpecies))),
-		};
+		own[side] = { sets: sets.map(s => ({ ...s, moves: shuffled(s.moves, rng) })) };
 	}
 	const out: Example[] = [];
 	const parser = new BattleLogParser();
@@ -88,7 +84,7 @@ export function gameExamples(id: string, log: string, vocab: Vocab, opts: { prio
 			const o = own[side];
 			const t = byTurn.get(`${turn}${side}`);
 			if (!o || !t) continue;
-			const features = featurize({ state: parser.state, me: side, ownSets: o.sets, ownBrought: o.brought, megaStones: megas, vocab, shuffle: m => shuffled(m, rng) });
+			const features = featurize({ state: parser.state, me: side, ownSets: o.sets, megaStones: megas, vocab, shuffle: m => shuffled(m, rng) });
 			const a = encodeSlot(t.slots[0], 0, features), b = encodeSlot(t.slots[1], 1, features);
 			out.push({ turn, side, features, labels: Int8Array.from([...a, ...b, labels.winner === side ? 1 : -1]) });
 		}
