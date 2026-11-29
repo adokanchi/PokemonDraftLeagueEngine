@@ -60,6 +60,7 @@ from your main Showdown account, so import them there once.
 | `npm run check-labels` | Check the choice reader against simulated battles where the real choices are known (should report 0 wrong) |
 | `npm run replay-bench` | How often the engine picks what the winning player picked, on held-out replays (with random and most-frequent-move baselines; `--no-usage` to compare priors) |
 | `npm run featurize` | Build the neural network training data from saved replays into `data/features/<format>/` (read it with `python python/dataset.py DIR`) |
+| `npm run check-net -- models/v1 DATA_DIR` | Check an exported network runs in the engine with the same outputs as in Python, and time it |
 | `npm run server` | Local Showdown server on port 8000 (no passwords), for practice games |
 | `npm run practice -- --team their-team.txt` | The engine as a Showdown bot ("EngineBot") that accepts challenges on the local server; see above |
 | `npm run arena -- 20 [--vs greedy] [--jobs N]` | Bot-vs-bot games: the solver against a random player (or a one-turn greedy bot that can see both teams); `--jobs` games at a time on worker threads (default: all threads but one) |
@@ -74,6 +75,27 @@ several per file selected with `file.json:key`) or a text file with one Pokémon
 Showdown's export format. In Champions formats the `EVs:` line holds **stat points** (max 32 per
 stat, 66 total).
 
+## Training the neural network (desktop, GPU)
+
+The network learns from replays: what players chose (policy) and who won (value). Data comes
+from `npm run fetch-replays`, `npm run fetch-usage`, `npm run extract-positions` and
+`npm run featurize` (any machine). Training wants the GPU:
+
+```
+pip install torch --index-url https://download.pytorch.org/whl/cu128
+pip install -r python/requirements.txt
+python python/train.py data/features/gen9championsvgc2026regmc --out models/v1
+python python/export.py models/v1/model.pt data/features/gen9championsvgc2026regmc
+npm run check-net -- models/v1 data/features/gen9championsvgc2026regmc
+```
+
+`train.py` prints the validation loss each epoch (the best epoch is kept), then how often it
+picks the winner's action on held-out games next to the random and most-frequent-move
+baselines, and how well it predicts the winner. Options: `--epochs`, `--batch`, `--d` and
+`--layers` (size), `--loser-weight` (how much the loser's choices count), `--min-rating`.
+`export.py` writes `model.onnx` for the engine (needs `onnx` and `onnxscript`, in
+`requirements.txt`).
+
 ## Layout
 
 ```
@@ -83,6 +105,9 @@ src/
   sim/               battle harness: create/copy/step battles, legal choices, policies, game loop
   draft/             league draft rules (roster size, Megas, dex numbers, Mega stones)
   state/             known-information battle state, Showdown log parser, Bo3 knowledge
+  data/              replays (download, labels, benchmark positions), usage priors
+  nn/                network inputs (features.ts, examples.ts) and the trained network (net.ts)
+python/              training: dataset.py (reader), model.py, train.py, export.py
 scripts/             CLI tools (bench, validate, parse-log, setup)
 test/                vitest tests (incl. parser-vs-simulator-truth checks)
 examples/            example rosters, teams and a sample battle log

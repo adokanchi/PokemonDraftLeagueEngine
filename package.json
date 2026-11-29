@@ -32,12 +32,16 @@
 		"extract-positions": "tsx scripts/extract-positions.ts",
 		"check-labels": "tsx scripts/check-labels.ts",
 		"replay-bench": "tsx scripts/replay-bench.ts",
-		"featurize": "tsx scripts/featurize.ts"
+		"featurize": "tsx scripts/featurize.ts",
+		"check-net": "tsx scripts/check-net.ts"
 	},
 	"devDependencies": {
 		"@types/node": "^22.10.0",
 		"tsx": "^4.19.0",
 		"typescript": "^5.7.0",
 		"vitest": "^3.0.0"
+	},
+	"dependencies": {
+		"onnxruntime-node": "^1.31.1"
 	}
 }

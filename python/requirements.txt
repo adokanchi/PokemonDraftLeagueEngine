@@ -1,0 +1,5 @@
+numpy
+onnx
+onnxscript
+# torch: install the CUDA build for your GPU, e.g.
+#   pip install torch --index-url https://download.pytorch.org/whl/cu128
