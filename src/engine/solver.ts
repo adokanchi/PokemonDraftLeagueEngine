@@ -18,6 +18,7 @@ import type { KnownBattleState, SideId } from '../state/types.js';
 import { reconstructBattle, withZoroarkAs } from './reconstruct.js';
 import { evaluate } from './evaluate.js';
 import type { OpponentModel } from '../belief/sets.js';
+import { leafValues, megaStonesOf, policyScores, type NetSide } from '../nn/evaluator.js';
 
 export interface SolveOptions {
 	/** Opponent-team guesses. */
@@ -31,6 +32,12 @@ export interface SolveOptions {
 	/** Regret-matching iterations. */
 	iterations?: number;
 	seed?: number;
+	/** Trained network directory (model.onnx): used for the value and/or to pick the options searched. */
+	net?: string;
+	/** Score simulated positions with the network's P(win) or the hand-written evaluator (default: net if given). */
+	value?: 'net' | 'heuristic';
+	/** Pick the options searched by the network's policy, or by simulating against a few replies (default: net if given). */
+	prune?: 'net' | 'search';
 }
 
 export interface OptionResult {
@@ -79,15 +86,25 @@ function playCell(base: Battle, me: SideIndex, mine: string, theirs: string): nu
 }
 
 function playCellUnsafe(base: Battle, me: SideIndex, mine: string, theirs: string): number {
-	const b = cloneBattle(base);
-	const turn = b.turn;
-	const them = (1 - me) as SideIndex;
-	if (!submit(b, me, mine)) return NaN;
-	if (!b.ended && b.sides[them]!.activeRequest && !b.sides[them]!.isChoiceDone()) {
-		if (!submit(b, them, theirs)) return NaN;
+	const b = playLeaf(base, me, mine, theirs);
+	return b ? evaluate(b, me) : NaN;
+}
+
+/** The battle after one simulated turn (undefined if the simulator can't play it). */
+function playLeaf(base: Battle, me: SideIndex, mine: string, theirs: string): Battle | undefined {
+	try {
+		const b = cloneBattle(base);
+		const turn = b.turn;
+		const them = (1 - me) as SideIndex;
+		if (!submit(b, me, mine)) return undefined;
+		if (!b.ended && b.sides[them]!.activeRequest && !b.sides[them]!.isChoiceDone()) {
+			if (!submit(b, them, theirs)) return undefined;
+		}
+		finishTurn(b, turn);
+		return b;
+	} catch {
+		return undefined;
 	}
-	finishTurn(b, turn);
-	return evaluate(b, me);
 }
 
 /** Human-readable label for a joint choice ("Garchomp: Earthquake; Incineroar: Fake Out → Kingambit"). */
@@ -208,6 +225,8 @@ export interface SolveInput {
 	options?: SolveOptions;
 	/** Which of our active slots hold our own Zoroark, when we know (the log only shows its disguise). */
 	ownZoroark?: { slot: number; isZoroark: boolean }[];
+	/** All six of our sets (preview order not needed), for the network's view of our team. Default: the four brought. */
+	fullTeam?: PokemonSet[];
 }
 
 /** One simulated turn: in guess k, we play `mine` and they play `theirs`. */
@@ -218,6 +237,8 @@ export interface Determinization {
 	state: KnownBattleState;
 	teams: Record<SideId, PokemonSet[]>;
 	seed: number;
+	/** Score cells with this network (model directory) instead of the hand-written evaluator. */
+	net?: { dir: string; own: NetSide };
 }
 
 /** Simulate cells: in-process, or spread over worker threads (see pool.ts). Results in order. */
@@ -226,6 +247,23 @@ export type CellRunner = (cells: Cell[]) => number[] | Promise<number[]>;
 /** Score one cell on a rebuilt battle (NaN when the simulator can't play it). */
 export function runCell(battles: Battle[], me: SideIndex, cell: Cell): number {
 	return playCell(battles[cell[0]]!, me, cell[1], cell[2]);
+}
+
+/** Score a batch of cells: with the network if the guesses carry one (batched), else one by one. */
+export function runCells(battles: Battle[], me: SideIndex, cells: Cell[], dets?: Determinization[]): number[] {
+	const net = dets?.[0]?.net;
+	if (!net) return cells.map(c => runCell(battles, me, c));
+	const meId: SideId = me === 0 ? 'p1' : 'p2', themId: SideId = me === 0 ? 'p2' : 'p1';
+	const values = new Array<number>(cells.length).fill(NaN);
+	const byGuess = new Map<number, number[]>();
+	cells.forEach((c, i) => { const l = byGuess.get(c[0]) ?? []; l.push(i); byGuess.set(c[0], l); });
+	for (const [k, idx] of byGuess) {
+		const det = dets![k]!;
+		const leaves = idx.map(i => playLeaf(battles[k]!, me, cells[i]![1], cells[i]![2]));
+		const megas = megaStonesOf({ [meId]: net.own.sets, [themId]: det.teams[themId] });
+		leafValues(net.dir, det.state, meId, net.own, megas, leaves).forEach((v, j) => { values[idx[j]!] = v; });
+	}
+	return values;
 }
 
 /** Rebuild the battle for a determinization (same seed, same battle: worker threads rely on it). */
@@ -241,12 +279,17 @@ interface Prepared {
 	battles: Battle[];
 	rng: () => number;
 	t0: number;
+	own: NetSide;
 }
 
 /** Draw the guesses of their team and rebuild the battle for each. */
 function prepare(input: SolveInput): Prepared {
 	const t0 = performance.now();
-	const o = { samples: 6, keep: 12, perSlot: 4, replies: 4, iterations: 3000, seed: 1, ...input.options };
+	const o = { samples: 6, keep: 12, perSlot: 4, replies: 4, iterations: 3000, seed: 1, net: '', ...input.options } as Required<SolveOptions>;
+	o.value ??= o.net ? 'net' : 'heuristic';
+	o.prune ??= o.net ? 'net' : 'search';
+	if ((o.value === 'net' || o.prune === 'net') && !o.net) throw new Error('value/prune "net" needs options.net (a model directory)');
+	const own: NetSide = { sets: input.fullTeam ?? input.myTeam, brought: input.myTeam.map(s => s.species) };
 	const rng = makeRng(o.seed);
 	const me: SideIndex = input.me === 'p1' ? 0 : 1;
 	const them = (1 - me) as SideIndex;
@@ -262,6 +305,7 @@ function prepare(input: SolveInput): Prepared {
 			if (zoro) state = withZoroarkAs(state, themId, sample.zoroarkIdent, zoro.species);
 		}
 		const det: Determinization = { state, teams: { [input.me]: input.myTeam, [themId]: sample.sets } as Record<SideId, PokemonSet[]>, seed: o.seed * 1000 + k };
+		if (o.value === 'net') det.net = { dir: o.net, own };
 		try {
 			const battle = buildDeterminization(det);
 			if (legalChoices(battle, me).length && legalChoices(battle, them).length) { dets.push(det); battles.push(battle); }
@@ -270,7 +314,18 @@ function prepare(input: SolveInput): Prepared {
 		}
 	}
 	if (!battles.length) throw new Error('Could not rebuild the battle for any guess of their team');
-	return { o, me, them, dets, battles, rng, t0 };
+	return { o, me, them, dets, battles, rng, t0, own };
+}
+
+/** The `keep` choices the network rates highest for `side` in guess k (from that side's view). */
+function netPick(p: Prepared, k: number, side: SideIndex, legal: string[]): string[] {
+	if (legal.length <= p.o.keep) return legal;
+	const det = p.dets[k]!;
+	const sideId: SideId = side === 0 ? 'p1' : 'p2', other: SideId = side === 0 ? 'p2' : 'p1';
+	const own: NetSide = side === p.me ? p.own : { sets: det.teams[sideId], brought: det.teams[sideId].map(s => s.species) };
+	const megas = megaStonesOf({ [sideId]: own.sets, [other]: side === p.me ? det.teams[other] : p.own.sets });
+	const scores = policyScores(p.o.net, det.state, p.battles[k]!, side, own, megas, legal);
+	return legal.map((c, i) => [c, scores[i]!] as const).sort((a, b) => b[1] - a[1]).slice(0, p.o.keep).map(x => x[0]);
 }
 
 /**
@@ -292,23 +347,23 @@ function* search(p: Prepared): Generator<Cell[], SolveResult, number[]> {
 		const legal = legalChoices(b, them);
 		return Array.from({ length: Math.min(o.replies, legal.length) }, () => legal[Math.floor(rng() * legal.length)]!);
 	});
-	const probesMine = narrowProbes(myLegal, o.keep);
+	const probesMine = o.prune === 'net' ? [] : narrowProbes(myLegal, o.keep);
 	const cells1: Cell[] = probesMine.flatMap(c => battles.flatMap((_, k) => replies[k]!.map(r => [k, c, r] as Cell)));
 	const v1 = cells1.length ? yield cells1 : [];
 	simulations += cells1.length;
 	const byChoice = new Map<string, number[]>();
 	cells1.forEach((cell, i) => { const a = byChoice.get(cell[1]) ?? []; a.push(v1[i]!); byChoice.set(cell[1], a); });
-	const mine = narrowPick(myLegal, c => meanOf(byChoice.get(c) ?? []), o.perSlot, o.keep);
+	const mine = o.prune === 'net' ? netPick(p, 0, me, myLegal) : narrowPick(myLegal, c => meanOf(byChoice.get(c) ?? []), o.perSlot, o.keep);
 
 	// 2. Narrow theirs in each guess against our best few.
 	const probes = mine.slice(0, Math.min(3, mine.length));
 	const theirLegal = battles.map(b => legalChoices(b, them));
-	const cells2: Cell[] = theirLegal.flatMap((legal, k) => narrowProbes(legal, o.keep).flatMap(c => probes.map(m => [k, m, c] as Cell)));
+	const cells2: Cell[] = o.prune === 'net' ? [] : theirLegal.flatMap((legal, k) => narrowProbes(legal, o.keep).flatMap(c => probes.map(m => [k, m, c] as Cell)));
 	const v2 = cells2.length ? yield cells2 : [];
 	simulations += cells2.length;
 	const theirScore = new Map<string, number>(); // key k|choice -> sum of -value (NaN as 0)
 	cells2.forEach((cell, i) => { const key = `${cell[0]}|${cell[2]}`; theirScore.set(key, (theirScore.get(key) ?? 0) - (v2[i]! || 0)); });
-	const theirs = theirLegal.map((legal, k) => narrowPick(legal, c => (theirScore.get(`${k}|${c}`) ?? 0) / probes.length, o.perSlot, o.keep));
+	const theirs = theirLegal.map((legal, k) => o.prune === 'net' ? netPick(p, k, them, legal) : narrowPick(legal, c => (theirScore.get(`${k}|${c}`) ?? 0) / probes.length, o.perSlot, o.keep));
 
 	// 3. Payoff matrices.
 	const cells3: Cell[] = battles.flatMap((_, k) => mine.flatMap(m => theirs[k]!.map(t => [k, m, t] as Cell)));
@@ -335,7 +390,7 @@ export function solveTurn(input: SolveInput): SolveResult {
 	const p = prepare(input);
 	const gen = search(p);
 	let step = gen.next();
-	while (!step.done) step = gen.next(step.value.map(cell => runCell(p.battles, p.me, cell)));
+	while (!step.done) step = gen.next(runCells(p.battles, p.me, step.value, p.dets));
 	return step.value;
 }
 

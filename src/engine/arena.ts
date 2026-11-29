@@ -19,6 +19,11 @@ export interface ArenaGame {
 	/** After a faint, for the opponent when it's the solver: search replacements or take the healthiest. */
 	vsReplacements?: 'search' | 'healthiest';
 	replacements?: 'search' | 'healthiest';
+	/** Search options for the opponent when it's the solver too (default: the same as `solve`). */
+	vsSolve?: SolveOptions;
+	/** 'policy': play the network's choice without search (needs solve.net / vsSolve.net). */
+	mode?: 'search' | 'policy';
+	vsMode?: 'search' | 'policy';
 }
 
 export interface ArenaResult {
@@ -29,10 +34,10 @@ export interface ArenaResult {
 	timings: number[];
 }
 
-export function playArenaGame({ game: g, vs, solve, preview, vsPreview, vsReplacements, replacements }: ArenaGame): ArenaResult {
+export function playArenaGame({ game: g, vs, solve, preview, vsPreview, vsReplacements, replacements, vsSolve, mode, vsMode }: ArenaGame): ArenaResult {
 	const solverSide = g % 2;
-	const bot = new SolverBot({ solve, seed: g + 1, preview, replacements });
-	const opponent: Policy = vs === 'greedy' ? new OracleGreedyBot(3, g) : vs === 'self' ? new SolverBot({ solve, seed: g + 1001, preview: vsPreview, replacements: vsReplacements }) : new RandomPolicy(makeRng(g));
+	const bot = new SolverBot({ solve, seed: g + 1, preview, replacements, mode });
+	const opponent: Policy = vs === 'greedy' ? new OracleGreedyBot(3, g) : vs === 'self' ? new SolverBot({ solve: vsSolve ?? solve, seed: g + 1001, preview: vsPreview, replacements: vsReplacements, mode: vsMode }) : new RandomPolicy(makeRng(g));
 	const policies: [Policy, Policy] = solverSide === 0 ? [bot, opponent] : [opponent, bot];
 	const battle = createBattle({ p1: { name: 'A', team: randomTeam(10000 + g * 2) }, p2: { name: 'B', team: randomTeam(10001 + g * 2) }, seed: g + 1, keepLog: true });
 	const res = playOut(battle, policies, 100);

@@ -44,6 +44,8 @@ export interface ParseOptions {
 	ownTeam?: { name: string; species: string; maxHp: number }[];
 	/** Stop when this turn starts (state = what you know when choosing your turn-N move). */
 	stopAtTurn?: number;
+	/** Continue from this state (deep-copied) instead of an empty battle, e.g. to follow one simulated turn. */
+	initialState?: KnownBattleState;
 	format?: ResolvedFormat;
 }
 
@@ -115,6 +117,10 @@ export class BattleLogParser {
 		const side = (id: SideId): SideState => ({
 			id, name: '', preview: [], pokemon: [], active: [null, null], conditions: {}, megaUsed: false,
 		});
+		if (opts.initialState) {
+			this.state = structuredClone(opts.initialState);
+			return;
+		}
 		this.state = {
 			perspective: opts.perspective,
 			gameType: 'doubles',

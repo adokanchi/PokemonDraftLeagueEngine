@@ -1,4 +1,4 @@
-# Draft League Engine — Spec & Design (v10)
+# Draft League Engine — Spec & Design (v11)
 
 _Last updated: 2026-11-28. Repo: https://github.com/adokanchi/PokemonDraftLeagueEngine_
 
@@ -200,7 +200,8 @@ Active only when a Zoroark is in their team preview. For each opposing Pokémon 
 - Network (`python/model.py`): one token per Pokémon (ids + property embeddings + numbers, ids randomly dropped in training so properties carry them) plus a field token, through a transformer. Heads: value (P(win), from the field token); per own active slot, action (4 moves + 6 switch-ins, illegal ones masked), target per move, Mega.
 - Training (`python/train.py`, desktop GPU): the whole dataset sits on the GPU. Losses: value on every position; action, target and Mega on labelled choices, the loser's weighted 0.5. 2% of training games pick the best epoch; held-out games give the final report against random and most-frequent-move baselines. Watch for the value head overfitting (it memorised team → result on a small test set); early stopping handles it.
 - Inference (`python/export.py` → ONNX; `src/nn/net.ts` with onnxruntime-node): matches Python to ~1e-6 (`npm run check-net`); a small model costs ~0.3 ms per position on one slow core, against ~5 ms per simulated turn in the search.
-- Next: plug the network into the search (value at the leaves, policy to choose which actions to search), then self-play.
+- In the search (`src/nn/evaluator.ts`, `SolveOptions.net`): each simulated turn's position is rebuilt as the player would see it — the parser continues from the known state with that turn's log (from our side), so only what the turn revealed becomes known (tested: identical to parsing the whole game) — and scored by the network's P(win) (`value: 'net'`). The policy ranks each side's joint choices (move, target, Mega per Pokémon, from that side's view; the opponent's in each guess of their team) and the top `keep` are searched (`prune: 'net'`), replacing the narrowing simulations. `mode: 'policy'` bots play the network's choice without search. onnxruntime is asynchronous, so the network runs on its own thread behind a blocking call (`src/nn/sync-net.ts`, Atomics), keeping the search synchronous; ~0.8 ms for one position, ~0.25 ms each in batches.
+- Next: measure on M-C (replay-bench, arena vs the hand-written search), then self-play.
 
 ## 6. Build order
 
@@ -212,7 +213,7 @@ Active only when a Zoroark is in their team preview. For each opposing Pokémon 
 - **Replacements after a faint:** `chooseReplacement` in `solver.ts` searches each possible replacement (the position at the start of next turn with it on the field). With the hand-written evaluator it didn't win more games than bringing in the healthiest (56–64 over 120 self-play games), so it's off by default (`--replacements search` in the arena); revisit with the learned evaluator.
 - **Measured:** the preview solver against random preview, same bot otherwise: 92–68 over 160 games (57.5%).
 - **P3 Goal 1 v0:** set generator (5.3 layer 2) + spread tuning + teambuilder on shortlisted teams; team strength and variant deltas.
-- **P4 Learning — pipeline done (§5.8):** labels, held-out benchmark, featurizer, trainer, ONNX export and engine-side inference, tested end to end on simulated games. Next: train on the M-C replays on the desktop, then plug into goals 1–3.
+- **P4 Learning — pipeline done (§5.8):** labels, held-out benchmark, featurizer, trainer, ONNX export, engine-side inference, and the network in the turn search (value and pruning) and as a policy-only bot. First M-C model (small, laptop CPU, 6 epochs): 59.2% of winners' held-out choices vs 35.0% most-frequent-move, winner predicted 75.2%. Next: measure it in the search; train bigger on the desktop; use it in team preview.
 - **P5 Self-play** + per-matchup fine-tuning in the week before each match.
 - **P6 Bo3 modeling** and opponent tendencies.
 

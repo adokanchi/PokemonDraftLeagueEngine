@@ -6,6 +6,8 @@
  *   npm run replay-bench                      # 200 positions
  *   npm run replay-bench -- --n 500 --threads 8 --min-rating 1500
  *   npm run replay-bench -- --no-usage        # uniform set priors (to compare with usage stats)
+ *   npm run replay-bench -- --net models/v1   # search with the network (value + pruning), plus its own choice
+ *   --value net|heuristic --prune net|search  # which parts of the search use the network
  *
  * Options: --format F --dir REPLAYS --positions FILE --samples N --keep N --side winner|loser
  *          --seed N --out FILE (per-position results as JSON)
@@ -29,6 +31,8 @@ import { solveTurn, solveTurnParallel } from '../src/engine/solver.js';
 import { defaultThreads, SearchPool } from '../src/engine/pool.js';
 import { makeRng } from '../src/sim/play.js';
 import { toID } from '../src/showdown.js';
+import { legalChoices } from '../src/sim/battle.js';
+import { megaStonesOf, policyScores } from '../src/nn/evaluator.js';
 import type { SideId } from '../src/state/types.js';
 
 const args = process.argv.slice(2);
@@ -47,6 +51,9 @@ const threads = Number(opt('threads') ?? defaultThreads());
 const samples = Number(opt('samples') ?? 6);
 const keep = Number(opt('keep') ?? 12);
 const prior = flag('no-usage') ? new UniformPrior() : loadPrior();
+const net = opt('net');
+const value = opt('value') as 'net' | 'heuristic' | undefined;
+const prune = opt('prune') as 'net' | 'search' | undefined;
 
 // Labels: species move frequencies from training games; candidate positions from held-out ones.
 const freq = new Map<string, Map<string, number>>();
@@ -83,7 +90,7 @@ const games = [...byGame.keys()].sort();
 for (let i = games.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [games[i], games[j]] = [games[j]!, games[i]!]; }
 const picked = games.slice(0, n).map(id => { const l = byGame.get(id)!; return l[Math.floor(rng() * l.length)]!; });
 console.log(`${format}: ${byGame.size} held-out games with ${whose}s' choices; benchmarking ${picked.length} positions`);
-console.log(`prior: ${prior.source}; search: ${samples} guesses, ${keep} options per side, ${threads} threads\n`);
+console.log(`prior: ${prior.source}; search: ${samples} guesses, ${keep} options per side, ${threads} threads${net ? `; network ${net} (value: ${value ?? 'net'}, pruning: ${prune ?? 'net'})` : ''}\n`);
 
 type Score = { action: number; full: number };
 const tally: Record<string, Score> = {};
@@ -98,7 +105,7 @@ const started = Date.now();
 try {
 	for (const c of picked) {
 		const lines = store.load(format, c.id).log.split('\n');
-		const setup = benchInput(lines, c.turn, c.side, { prior, samples, keep, seed });
+		const setup = benchInput(lines, c.turn, c.side, { prior, samples, keep, seed, net, value, prune });
 		if ('skip' in setup) { skipped++; skips[setup.skip] = (skips[setup.skip] ?? 0) + 1; continue; }
 		let res;
 		try {
@@ -115,6 +122,14 @@ try {
 		const mixActs = res.options.map(o => ({ p: o.p, acts: slotActions(ref, c.side, o.choice) }));
 		const mixTotal = mixActs.reduce((s, o) => s + o.p, 0) || 1;
 		const species = ref.sides[c.side === 'p1' ? 0 : 1]!.active.map(m => toID(m?.species.name ?? ''));
+		// The network's own top choice in the rebuilt position (no search).
+		let netActs: SlotAction[] | undefined;
+		if (net) {
+			const legalJoint = legalChoices(ref, c.side === 'p1' ? 0 : 1);
+			const own = { sets: setup.input.fullTeam!, brought: setup.input.myTeam.map(s => s.species) };
+			const scores = policyScores(net, setup.input.state, ref, c.side === 'p1' ? 0 : 1, own, megaStonesOf({ [c.side]: own.sets }), legalJoint);
+			netActs = slotActions(ref, c.side, legalJoint[scores.indexOf(Math.max(...scores))]!);
+		}
 		const per: unknown[] = [];
 		c.slots.forEach((l, i) => {
 			if (!l || l.action === 'unknown' || !legal[i]) return;
@@ -131,6 +146,7 @@ try {
 			add('engine top', { action: +t.action, full: +t.full });
 			const mix = mixActs.reduce((s, o) => { const a = agreement(o.acts[i] ?? { key: '', kind: 'other' }, l); return { action: s.action + o.p * +a.action, full: s.full + o.p * +a.full }; }, { action: 0, full: 0 });
 			add('engine mix', { action: mix.action / mixTotal, full: mix.full / mixTotal });
+			if (netActs) { const na = agreement(netActs[i] ?? { key: '', kind: 'other' }, l); add('net policy', { action: +na.action, full: +na.full }); }
 			add('random', { action: ag.filter(x => x.action).length / opts.length, full: ag.filter(x => x.full).length / opts.length });
 			// Most frequent: by species' move counts in training games ("switch" counts as one action).
 			const counts = freq.get(species[i] ?? '') ?? new Map<string, number>();
@@ -154,7 +170,7 @@ try {
 console.log(`\n${done} positions, ${slotsScored} Pokémon choices compared (${skipped} positions skipped${Object.keys(skips).length ? `: ${JSON.stringify(skips)}` : ''}; ${failed} failed)`);
 console.log(`their choice was legal in the rebuilt position: ${(100 * legalAction / Math.max(1, slotsScored)).toFixed(1)}% (action), ${(100 * legalFull / Math.max(1, slotsScored)).toFixed(1)}% (with target / Pokémon)\n`);
 console.log(`${''.padEnd(12)} ${'action'.padStart(8)} ${'full'.padStart(8)}`);
-for (const k of ['engine top', 'engine mix', 'frequent', 'random']) {
+for (const k of ['engine top', 'engine mix', 'net policy', 'frequent', 'random']) {
 	const s = tally[k];
 	if (!s) continue;
 	console.log(`${k.padEnd(12)} ${`${(100 * s.action / slotsScored).toFixed(1)}%`.padStart(8)} ${`${(100 * s.full / slotsScored).toFixed(1)}%`.padStart(8)}`);

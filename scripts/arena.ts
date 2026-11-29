@@ -1,6 +1,12 @@
 /**
  * Bot-vs-bot games: the one-turn solver against a random player, alternating sides.
  *
+ * With a trained network (python/train.py + export.py):
+ *   npm run arena -- 40 --vs self --net models/v1               # network search vs hand-written search
+ *   npm run arena -- 40 --vs self --net models/v1 --policy      # network's own choice, no search, vs search
+ *   --value net|heuristic, --prune net|search                   # which parts use the network (default both)
+ *   --vs-net DIR, --vs-value, --vs-prune, --vs-policy           # the same for the opponent with --vs self
+ *
  *   npm run arena -- 20                 # games (default 10)
  *   npm run arena -- 20 --samples 3 --keep 8
  *   npm run arena -- 20 --vs greedy     # against a one-turn-greedy bot that can see your sets (cheats)
@@ -24,7 +30,17 @@ const vsPreview = strOpt('vs-preview') as ArenaGame['vsPreview'];
 const vsReplacements = strOpt('vs-replacements') as ArenaGame['vsReplacements'];
 const replacements = strOpt('replacements') as ArenaGame['replacements'];
 const jobs = Math.max(1, Math.min(games, opt('jobs', defaultThreads())));
-const solve = { samples: opt('samples', 2), keep: opt('keep', 6), perSlot: opt('perslot', 3), replies: opt('replies', 2), iterations: 1500 };
+const base = { samples: opt('samples', 2), keep: opt('keep', 6), perSlot: opt('perslot', 3), replies: opt('replies', 2), iterations: 1500 };
+const netOpts = (prefix: string) => {
+	const net = strOpt(`${prefix}net`);
+	return net ? { net, value: strOpt(`${prefix}value`) as 'net' | 'heuristic' | undefined, prune: strOpt(`${prefix}prune`) as 'net' | 'search' | undefined } : {};
+};
+const solve = { ...base, ...netOpts('') };
+const vsSolve = { ...base, ...netOpts('vs-') };
+const mode = args.includes('--policy') ? 'policy' as const : undefined;
+const vsMode = args.includes('--vs-policy') ? 'policy' as const : undefined;
+const describe = (s: typeof solve, m?: string) => !('net' in s) || !s.net ? 'hand-written search' : m === 'policy' ? `network policy (${s.net})` : `search with network ${[s.value !== 'heuristic' && 'value', s.prune !== 'search' && 'pruning'].filter(Boolean).join(' + ')} (${s.net})`;
+console.log(`Bot: ${describe(solve, mode)}; opponent: ${vs === 'self' ? describe(vsSolve, vsMode) : vs}`);
 
 const t0 = performance.now();
 const results: ArenaResult[] = [];
@@ -34,7 +50,7 @@ const report = (r: ArenaResult) => {
 };
 
 if (jobs === 1) {
-	for (let g = 0; g < games; g++) report(playArenaGame({ game: g, vs, solve, preview, vsPreview, vsReplacements, replacements }));
+	for (let g = 0; g < games; g++) report(playArenaGame({ game: g, vs, solve, preview, vsPreview, vsReplacements, replacements, vsSolve, mode, vsMode }));
 } else {
 	console.log(`Playing ${games} games, ${jobs} at a time...`);
 	let next = 0;
@@ -42,7 +58,7 @@ if (jobs === 1) {
 		const w = new Worker(new URL('./arena-worker.ts', import.meta.url), { execArgv: ['--import', 'tsx'] });
 		const feed = () => {
 			if (next >= games) { void w.terminate().then(() => resolve()); return; }
-			w.postMessage({ game: next++, vs, solve, preview, vsPreview, vsReplacements, replacements } satisfies ArenaGame);
+			w.postMessage({ game: next++, vs, solve, preview, vsPreview, vsReplacements, replacements, vsSolve, mode, vsMode } satisfies ArenaGame);
 		};
 		w.on('message', (m: ArenaResult | 'ready') => { if (m !== 'ready') report(m); feed(); });
 		w.on('error', reject);

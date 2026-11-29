@@ -68,7 +68,7 @@ export function hindsightTeam(lines: string[], side: SideId, opts: { prior?: Set
 /**
  * The engine's input for `side`'s decision at the start of `turn`, or a reason it can't be built.
  */
-export function benchInput(lines: string[], turn: number, side: SideId, opts: { prior?: SetPrior; samples?: number; keep?: number; seed?: number } = {}):
+export function benchInput(lines: string[], turn: number, side: SideId, opts: { prior?: SetPrior; samples?: number; keep?: number; seed?: number; net?: string; value?: 'net' | 'heuristic'; prune?: 'net' | 'search' } = {}):
 	{ input: SolveInput } | { skip: string } {
 	const megas = megasFromLog(lines);
 	const ownTeam = hindsightTeam(lines, side, { prior: opts.prior, megaStones: megas[side], seed: opts.seed });
@@ -90,7 +90,7 @@ export function benchInput(lines: string[], turn: number, side: SideId, opts: { 
 		const s = ownTeam.find(t => toID(t.species) === id);
 		if (s && !myTeam.includes(s) && myTeam.length < 4) myTeam.push(s);
 	}
-	return { input: { state: model.state, me: side, myTeam, model, options: { samples: opts.samples ?? 6, keep: opts.keep ?? 12, seed: opts.seed } } };
+	return { input: { state: model.state, me: side, myTeam, fullTeam: ownTeam, model, options: { samples: opts.samples ?? 6, keep: opts.keep ?? 12, seed: opts.seed, net: opts.net, value: opts.value, prune: opts.prune } } };
 }
 
 /** One slot's part of a choice: `move:<id>` or `switch:<species>`, and the move's target. */

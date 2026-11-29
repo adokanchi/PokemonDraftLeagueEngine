@@ -8,6 +8,7 @@ import { OpponentModel } from '../belief/sets.js';
 import type { SetPrior } from '../data/priors.js';
 import { chooseReplacementSync, solveTurn, type SolveOptions, type SolveResult } from './solver.js';
 import { previewFromLog } from './preview.js';
+import { megaStonesOf, policyScores } from '../nn/evaluator.js';
 
 /** Rewrite "switch N" from a rebuilt battle's team order to the real battle's. */
 export function translateChoice(from: Battle, to: Battle, side: SideIndex, choice: string): string {
@@ -33,6 +34,8 @@ export interface SolverBotOptions {
 	 * win more games with the hand-written evaluator: 56-64 over 120; revisit with the learned one.)
 	 */
 	replacements?: 'search' | 'healthiest';
+	/** 'search' (default): the one-turn search. 'policy': play the network's own choice, no search (needs solve.net). */
+	mode?: 'search' | 'policy';
 }
 
 /** The one-turn solver as a player. Only sees what a player would (its own view of the log). */
@@ -96,8 +99,10 @@ export class SolverBot implements Policy {
 			return res.choice ?? healthiestSwitch(battle, side, options);
 		}
 		const model = this.ensureModel(battle, side);
+		if (this.opts.mode === 'policy') return this.policyChoice(battle, side, options, model);
 		try {
 			const res = solveTurn({
+				fullTeam: battle.sides[side]!.team as PokemonSet[],
 				state: model.state, me, myTeam: battle.sides[side]!.pokemon.map(p => p.set as PokemonSet), model,
 				// We know our own Pokémon, whatever disguise the log shows.
 				ownZoroark: battle.sides[side]!.active.map((p, slot) => ({ slot, isZoroark: !!p && p.baseSpecies.baseSpecies === 'Zoroark' })),
@@ -116,6 +121,27 @@ export class SolverBot implements Policy {
 			return random();
 		}
 	}
+
+	private policyChoice(battle: Battle, side: SideIndex, options: string[], model: OpponentModel): string {
+		const dir = this.opts.solve?.net;
+		if (!dir) throw new Error('mode "policy" needs solve.net (a model directory)');
+		const me = battle.sides[side]!.id as 'p1' | 'p2';
+		const full = battle.sides[side]!.team as PokemonSet[];
+		const own = { sets: full, brought: battle.sides[side]!.pokemon.map(p => p.set.species) };
+		const t = performance.now();
+		const scores = policyScores(dir, model.state, battle, side, own, megaStonesOf({ [me]: full }), options);
+		this.timings.push(performance.now() - t);
+		return policyPick(scores, options, this.opts.play ?? 'mix', this.rng);
+	}
+}
+
+/** The network's choice among the legal options, without search. */
+function policyPick(scores: number[], options: string[], play: 'mix' | 'best', rng: () => number): string {
+	if (play === 'best') return options[scores.indexOf(Math.max(...scores))]!;
+	const m = Math.max(...scores);
+	const w = scores.map(s => Math.exp(s - m));
+	let r = rng() * w.reduce((a, b) => a + b, 0);
+	return options.find((_, i) => (r -= w[i]!) <= 0) ?? options[0]!;
 }
 
 /** Forced switch: bring in the healthiest option(s). */
