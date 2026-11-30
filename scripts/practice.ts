@@ -51,7 +51,7 @@ const client = new PracticeClient({
 	server: opt('server') ?? 'localhost:8000', name, team, formats: [format.formatId], megaStones,
 	bring: opt('bring')?.split(',').map(s => s.trim()),
 	// --net DIR: the trained network for team preview and in the search (--value/--prune to choose parts).
-	solve: { samples: Number(opt('samples') ?? 6), keep: Number(opt('keep') ?? 12), net: opt('net'), value: opt('value') as 'net' | 'heuristic' | undefined, prune: opt('prune') as 'net' | 'search' | undefined },
+	solve: { samples: Number(opt('samples') ?? 6), keep: Number(opt('keep') ?? 12), net: opt('net'), value: opt('value') as 'net' | 'heuristic' | undefined, prune: opt('prune') as 'net' | 'search' | undefined, rollout: opt('rollout') === undefined ? undefined : Number(opt('rollout')) },
 	pool, challenge: opt('challenge'),
 });
 await client.connect();

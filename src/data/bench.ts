@@ -85,7 +85,7 @@ export function hindsightTeam(lines: string[], side: SideId, opts: { prior?: Set
 /**
  * The engine's input for `side`'s decision at the start of `turn`, or a reason it can't be built.
  */
-export function benchInput(lines: string[], turn: number, side: SideId, opts: { prior?: SetPrior; samples?: number; keep?: number; seed?: number; net?: string; value?: 'net' | 'heuristic'; prune?: 'net' | 'search' } = {}):
+export function benchInput(lines: string[], turn: number, side: SideId, opts: { prior?: SetPrior; samples?: number; keep?: number; seed?: number; net?: string; value?: 'net' | 'heuristic'; prune?: 'net' | 'search'; rollout?: number } = {}):
 	{ input: SolveInput } | { skip: string } {
 	if (changesFormat(lines)) return { skip: 'custom rules' };
 	if (unsupportedSpecies(lines).length) return { skip: 'species not in the format' };
@@ -111,7 +111,7 @@ export function benchInput(lines: string[], turn: number, side: SideId, opts: { 
 	}
 	// Brought, for the network: only those seen in the game, as in its training data (a replay
 	// doesn't show a fourth that never came in; myTeam's fourth is a guess).
-	return { input: { state: model.state, me: side, myTeam, fullTeam: ownTeam, brought: seen, model, options: { samples: opts.samples ?? 6, keep: opts.keep ?? 12, seed: opts.seed, net: opts.net, value: opts.value, prune: opts.prune } } };
+	return { input: { state: model.state, me: side, myTeam, fullTeam: ownTeam, brought: seen, model, options: { samples: opts.samples ?? 6, keep: opts.keep ?? 12, seed: opts.seed, net: opts.net, value: opts.value, prune: opts.prune, rollout: opts.rollout } } };
 }
 
 /** One slot's part of a choice: `move:<id>` or `switch:<species>`, and the move's target. */
