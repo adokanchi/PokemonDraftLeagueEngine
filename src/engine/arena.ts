@@ -37,7 +37,11 @@ export interface ArenaGame {
 
 export interface ArenaResult {
 	game: number;
-	result: 'won' | 'lost' | 'tied';
+	result: 'won' | 'lost' | 'tied' | 'error';
+	/** With result 'error': what went wrong (the game is not counted). */
+	error?: string;
+	/** Choices Showdown refused during the game (replaced by an accepted one). */
+	rejected?: string[];
 	turns: number;
 	/** Milliseconds per solver decision. */
 	timings: number[];
@@ -55,7 +59,7 @@ export function playArenaGame({ game: g, vs, solve, preview, vsPreview, vsReplac
 	const res = playOut(battle, policies, 100);
 	const me = solverSide === 0 ? 'A' : 'B';
 	return {
-		game: g, result: !res.winner ? 'tied' : res.winner === me ? 'won' : 'lost', turns: res.turns, timings: bot.timings,
+		game: g, result: !res.winner ? 'tied' : res.winner === me ? 'won' : 'lost', turns: res.turns, timings: bot.timings, rejected: res.rejected.length ? res.rejected : undefined,
 		record: record ? { log: viewOfLog(battle.log).join('\n'), teams: [t1, t2] } : undefined,
 	};
 }

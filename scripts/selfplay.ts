@@ -61,10 +61,16 @@ console.log(`Self-play: ${games} games, ${jobs} at a time, ${net ? `search with 
 console.log('Starting games (the first progress line comes after 20 finish, about a minute)...');
 
 const t0 = Date.now();
-let done = 0, saved = 0, turns = 0;
+let done = 0, saved = 0, turns = 0, errors = 0;
 const base = seed * 100000;
 const save = (g: number, r: ArenaResult) => {
 	done++;
+	if (r.result === 'error') {
+		errors++;
+		console.log(`  game ${base + g} failed and was skipped: ${r.error?.split('\n').slice(0, 3).join(' | ')}`);
+		return;
+	}
+	if (r.rejected) console.log(`  game ${base + g}: Showdown refused ${r.rejected.join('; ')} (played another legal option)`);
 	turns += r.turns;
 	if (r.record && r.result !== 'tied') {
 		out.save(format, { id: `selfplay-${base + g}`, format: 'self-play', players: ['A', 'B'], uploadtime: Math.floor(Date.now() / 1000), rating: null, log: r.record.log, teams: r.record.teams });
@@ -72,7 +78,7 @@ const save = (g: number, r: ArenaResult) => {
 	}
 	if (done % 20 === 0 || done === games) {
 		const s = (Date.now() - t0) / 1000;
-		console.log(`  ${done}/${games} games (${saved} saved), ${(turns / done).toFixed(1)} turns per game, ${(done / s * 3600).toFixed(0)} games/hour, about ${Math.ceil((games - done) * s / done / 60)} min left`);
+		console.log(`  ${done}/${games} games (${saved} saved${errors ? `, ${errors} failed` : ''}), ${(turns / Math.max(1, done - errors)).toFixed(1)} turns per game, ${(done / s * 3600).toFixed(0)} games/hour, about ${Math.ceil((games - done) * s / done / 60)} min left`);
 	}
 };
 

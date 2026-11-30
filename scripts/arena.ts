@@ -69,7 +69,8 @@ const t0 = performance.now();
 const results: ArenaResult[] = [];
 const report = (r: ArenaResult) => {
 	results.push(r);
-	process.stdout.write(`game ${r.game + 1}: solver ${r.result} in ${r.turns} turns\n`);
+	if (r.result === 'error') { process.stdout.write(`game ${r.game + 1}: error (not counted): ${r.error?.split('\n')[0]}\n`); return; }
+	process.stdout.write(`game ${r.game + 1}: solver ${r.result} in ${r.turns} turns${r.rejected ? ` (Showdown refused ${r.rejected.join('; ')})` : ''}\n`);
 };
 
 if (jobs === 1) {
@@ -91,8 +92,9 @@ if (jobs === 1) {
 
 const wins = results.filter(r => r.result === 'won').length;
 const losses = results.filter(r => r.result === 'lost').length;
-const ties = results.length - wins - losses;
+const errors = results.filter(r => r.result === 'error').length;
+const ties = results.length - wins - losses - errors;
 const times = results.flatMap(r => r.timings);
 const avg = times.reduce((a, b) => a + b, 0) / Math.max(1, times.length);
-console.log(`\nSolver vs ${vs}: ${wins}-${losses}${ties ? `-${ties}` : ''} (${(100 * wins / games).toFixed(0)}% wins)`);
+console.log(`\nSolver vs ${vs}: ${wins}-${losses}${ties ? `-${ties}` : ''} (${(100 * wins / Math.max(1, wins + losses + ties)).toFixed(0)}% wins)${errors ? `; ${errors} games failed and weren't counted` : ''}`);
 console.log(`Average ${avg.toFixed(0)} ms per decision; ${((performance.now() - t0) / 1000).toFixed(0)} s total`);
