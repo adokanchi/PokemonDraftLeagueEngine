@@ -41,7 +41,7 @@ export interface SolveOptions {
 	prune?: 'net' | 'search';
 	/**
 	 * After each simulated turn, play this many more turns with the network's likeliest choice
-	 * for both sides before scoring (needs net; default 2 with a net, else 0). A one-turn search
+	 * for both sides before scoring (needs net; default 0: in the arena, 2-turn rollouts didn't beat 0 or 1). A one-turn search
 	 * can't see that Protect only delays a KO; a short policy rollout lets the KO land.
 	 */
 	rollout?: number;
@@ -364,7 +364,7 @@ function prepare(input: SolveInput): Prepared {
 	const o = { samples: 6, keep: 12, perSlot: 4, replies: 4, iterations: 3000, seed: 1, net: '', ...input.options } as Required<SolveOptions>;
 	o.value ??= o.net ? 'net' : 'heuristic';
 	o.prune ??= o.net ? 'net' : 'search';
-	o.rollout ??= o.net ? 2 : 0;
+	o.rollout ??= 0;
 	if (o.rollout > 0 && !o.net) throw new Error('rollout needs options.net (a model directory)');
 	if ((o.value === 'net' || o.prune === 'net') && !o.net) throw new Error('value/prune "net" needs options.net (a model directory)');
 	const own: NetSide = { sets: input.fullTeam ?? input.myTeam, brought: input.brought ?? input.myTeam.map(s => s.species) };

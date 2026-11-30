@@ -35,7 +35,7 @@ const games = num('games', 200);
 const net = strOpt('net');
 const solve = {
 	samples: num('samples', 2), keep: num('keep', 6), perSlot: 3, replies: 2, iterations: 1500,
-	...(net ? { net, value: (strOpt('value') ?? 'heuristic') as 'net' | 'heuristic', prune: (strOpt('prune') ?? 'net') as 'net' | 'search', rollout: num('rollout', 2) } : {}),
+	...(net ? { net, value: (strOpt('value') ?? 'heuristic') as 'net' | 'heuristic', prune: (strOpt('prune') ?? 'net') as 'net' | 'search', rollout: num('rollout', 0) } : {}),
 };
 const jobs = Math.max(1, Math.min(games, num('jobs', net ? Math.max(1, Math.floor((defaultThreads() + 1) / 2)) : defaultThreads())));
 const seed = num('seed', Date.now() % 100000);

@@ -8,7 +8,7 @@
  *   npm run replay-bench -- --no-usage        # uniform set priors (to compare with usage stats)
  *   npm run replay-bench -- --net models/v1   # search with the network (value + pruning), plus its own choice
  *   --value net|heuristic --prune net|search  # which parts of the search use the network
- *   --rollout N  # turns played by the network's policy after the searched turn (default 2 with --net)
+ *   --rollout N  # turns played by the network's policy after the searched turn (default 0)
  *   --net models/v1 --policy-only --n 2000    # just the network's own choice (fast: no search)
  *
  * Options: --format F --dir REPLAYS --positions FILE --samples N --keep N --side winner|loser
