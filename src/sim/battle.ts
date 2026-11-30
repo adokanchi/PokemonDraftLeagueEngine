@@ -89,7 +89,8 @@ export function targetContext(battle: Battle, side: SideIndex): TargetContext {
  *
  * Uses the simulator's true state, which can be more than the player knows: a Pokémon trapped
  * by an unrevealed Shadow Tag/Arena Trap/Magnet Pull shows up in Showdown's request only as
- * `maybeTrapped`. Inside search every battle is a fully specified sample, so the truth is right;
+ * `maybeTrapped`, and a move disabled by a hidden effect (the foe's Imprison) shows as usable
+ * until it's picked. Inside search every battle is a fully specified sample, so the truth is right;
  * what the *player* knows is the belief engine's job.
  */
 export function legalChoices(battle: Battle, side: SideIndex): string[] {
@@ -97,7 +98,16 @@ export function legalChoices(battle: Battle, side: SideIndex): string[] {
 	if (req?.active) {
 		const active = battle.sides[side]!.active;
 		// Copy: never mutate Showdown's stored request.
-		req = { ...req, active: req.active.map((a, i) => (active[i]?.trapped ? { ...a, trapped: true } : a)) };
+		req = {
+			...req, active: req.active.map((a, i) => {
+				const mon = active[i];
+				if (!mon) return a;
+				// Hidden disables (Imprison) aren't marked in the request: Showdown rejects them when chosen.
+				const hidden = new Set(mon.moveSlots.filter(s => s.disabled === 'hidden').map(s => s.id as string));
+				const moves = hidden.size ? a.moves.map(m => (hidden.has(m.id) ? { ...m, disabled: true } : m)) : a.moves;
+				return mon.trapped || hidden.size ? { ...a, moves, trapped: a.trapped || !!mon.trapped } : a;
+			}),
+		};
 	}
 	return enumerateChoices(req, targetContext(battle, side));
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { Battle } from '../src/showdown.js';
+import type { Battle, PokemonSet } from '../src/showdown.js';
 import {
-	cloneBattle, isAccepted, legalChoices, sideRequest, sidesNeedingChoice, submit, targetContext, type SideIndex,
+	cloneBattle, createBattle, isAccepted, legalChoices, sideRequest, sidesNeedingChoice, submit, targetContext, type SideIndex,
 } from '../src/sim/battle.js';
 import { teamPreviewChoices, type Request } from '../src/sim/choices.js';
 import { makeRng, playOut, RandomPolicy } from '../src/sim/play.js';
@@ -178,4 +178,17 @@ describe('battle harness', () => {
 		expect(battle.log.length).toBe(logLen);
 		expect(JSON.stringify(battle.toJSON())).toBe(before);
 	});
+});
+
+it('moves disabled by a hidden effect (Imprison) are not offered', () => {
+	const mk = (species: string, moves: string[]) => ({ name: species, species, item: '', ability: '', moves, nature: 'Hardy', evs: {}, ivs: {}, level: 50, gender: '' }) as unknown as PokemonSet;
+	const p1 = [mk('Gholdengo', ['Protect', 'Shadow Ball', 'Nasty Plot', 'Make It Rain']), mk('Medicham', ['Fake Out', 'Protect', 'Close Combat', 'Ice Punch']), mk('Tyranitar', ['Rock Slide']), mk('Gyarados', ['Waterfall'])];
+	const p2 = [mk('Hatterene', ['Imprison', 'Protect', 'Psychic', 'Trick Room']), mk('Goodra-Hisui', ['Protect', 'Flash Cannon']), mk('Chandelure', ['Shadow Ball']), mk('Gliscor', ['Protect'])];
+	const b = createBattle({ p1: { name: 'a', team: p1 }, p2: { name: 'b', team: p2 }, seed: 1 });
+	submit(b, 0, 'team 1234'); submit(b, 1, 'team 1234');
+	expect(submit(b, 0, 'move 3, move 2') && submit(b, 1, 'move 1, move 1')).toBe(true);
+	expect(b.turn).toBe(2);
+	const opts = legalChoices(b, 0);
+	expect(opts.length).toBeGreaterThan(0);
+	expect(opts.filter(o => !isAccepted(b, 0, o))).toEqual([]);
 });
