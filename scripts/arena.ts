@@ -52,7 +52,7 @@ const solve = { ...base, ...netOpts('') };
 const vsSolve = { ...base, ...netOpts('vs-') };
 const mode = args.includes('--policy') ? 'policy' as const : undefined;
 const vsMode = args.includes('--vs-policy') ? 'policy' as const : undefined;
-const describe = (s: typeof solve, m?: string) => !('net' in s) || !s.net ? 'hand-written search' : m === 'policy' ? `network policy (${s.net})` : `search with network ${[s.value !== 'heuristic' && 'value', s.prune !== 'search' && 'pruning'].filter(Boolean).join(' + ')}, ${s.rollout ?? 2}-turn rollouts (${s.net})`;
+const describe = (s: typeof solve, m?: string) => !('net' in s) || !s.net ? 'hand-written search' : m === 'policy' ? `network policy (${s.net})` : `search with network ${[s.value !== 'heuristic' && 'value', s.prune !== 'search' && 'pruning'].filter(Boolean).join(' + ')}, ${s.rollout ?? 0}-turn rollouts (${s.net})`;
 const previewName = (p?: string, n?: string) => (p === 'net' ? `network preview (${n})` : p === 'random' ? 'random preview' : 'solver preview');
 console.log(`Bot: ${describe(solve, mode)}, ${previewName(preview, previewNet)}; opponent: ${vs === 'self' ? `${describe(vsSolve, vsMode)}, ${previewName(vsPreview, vsPreviewNet)}` : vs}`);
 
