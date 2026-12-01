@@ -35,7 +35,7 @@ from model import Net, load_properties, save  # noqa: E402
 
 def parse():
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    a.add_argument("data", nargs="+", help="one or more featurize output directories (same layout)")
+    a.add_argument("data", nargs="+", help="one or more featurize output directories (same layout); DIR:N repeats that dataset's training positions N times per epoch (e.g. the newest self-play), validation is unchanged")
     a.add_argument("--out", default="models/latest")
     a.add_argument("--epochs", type=int, default=12)
     a.add_argument("--batch", type=int, default=1024)
@@ -71,8 +71,17 @@ class Data:
         return self.ints[idx], self.floats[idx].float() / 127, self.labels[idx]
 
 
-def load_all(paths):
-    """Several datasets as one (game indices offset so they stay distinct)."""
+def split_repeat(spec):
+    """'DIR' or 'DIR:N' (N whole times; a Windows drive letter like C:\\ is not a repeat)."""
+    head, sep, tail = spec.rpartition(":")
+    if sep and tail.isdigit() and head and not (len(head) == 1 and head.isalpha()):
+        return head, int(tail)
+    return spec, 1
+
+
+def load_all(specs):
+    """Several datasets as one (game indices offset so they stay distinct). d.repeat[row] = times per epoch."""
+    paths, repeats = zip(*(split_repeat(s) for s in specs))
     parts = [load_dataset(p, raw=True) for p in paths]
     d = parts[0]
     for p, other in zip(paths[1:], parts[1:]):
@@ -80,8 +89,8 @@ def load_all(paths):
             if other.layout[k] != d.layout[k]:
                 raise SystemExit(f"{p} has a different {k} from {paths[0]}: rebuild both with the same featurize")
     if len(parts) > 1:
-        for p, x in zip(paths, parts):
-            print(f"  {p}: {len(x.labels)} positions from {len(x.games)} games")
+        for p, x, r in zip(paths, parts, repeats):
+            print(f"  {p}: {len(x.labels)} positions from {len(x.games)} games" + (f", repeated {r}x" if r > 1 else ""))
         offsets = np.cumsum([0] + [len(x.games) for x in parts[:-1]])
         metas = []
         for off, x in zip(offsets, parts):
@@ -93,7 +102,25 @@ def load_all(paths):
         d.labels = np.concatenate([x.labels for x in parts])
         d.meta = np.concatenate(metas)
         d.games = [g for x in parts for g in x.games]
+    d.repeat = np.concatenate([np.full(len(x.labels), r, dtype=np.int64) for x, r in zip(parts, repeats)])
+    d.source = np.concatenate([np.full(len(x.labels), i, dtype=np.int64) for i, x in enumerate(parts)])
+    d.paths = list(paths)
     return d
+
+
+@torch.no_grad()
+def value_bce(model, data, rows, batch=4096):
+    """Who-wins log loss on these rows (for per-dataset validation)."""
+    model.eval()
+    tot, n = 0.0, 0
+    for i in range(0, len(rows), batch):
+        idx = torch.from_numpy(rows[i:i + batch]).to(data.ints.device)
+        ints, floats, labels = data.batch(idx)
+        out = model(ints, floats)
+        tot += float(F.binary_cross_entropy_with_logits(out["value"].float(), (labels[:, 6] > 0).float(), reduction="sum"))
+        n += len(idx)
+    model.train()
+    return tot / max(1, n)
 
 
 def losses(model, ints, floats, labels, loser_weight, can_mega_col):
@@ -226,10 +253,12 @@ def main():
     np.random.seed(args.seed)
     device = ("cuda" if torch.cuda.is_available() else "cpu") if args.device == "auto" else args.device
     d = load_all(args.data)
+    if not hasattr(d, "repeat"):
+        d.repeat = np.ones(len(d.labels), dtype=np.int64)
     if args.max_rows:
-        for k in ("ints", "floats", "labels", "meta"):
+        for k in ("ints", "floats", "labels", "meta", "repeat"):
             setattr(d, k, getattr(d, k)[: args.max_rows])
-    props = load_properties(args.data[0])
+    props = load_properties(split_repeat(args.data[0])[0])
     layout = d.layout
     can_mega_col = layout["mon_floats"].index("can_mega")
 
@@ -239,6 +268,7 @@ def main():
     if args.min_rating:
         train &= d.meta[:, 3] >= args.min_rating
     train_rows, val_rows, test_rows = (np.nonzero(x)[0] for x in (train, val, held))
+    train_rows = np.repeat(train_rows, d.repeat[train_rows])  # DIR:N oversampling
     if not len(val_rows):  # tiny datasets (--max-rows): validate on a slice of training rows
         val_rows = train_rows[: max(1, len(train_rows) // 20)]
     print(f"{len(d.labels)} positions: {len(train_rows)} train, {len(val_rows)} validation, {len(test_rows)} held out; device {device}")
@@ -287,6 +317,10 @@ def main():
         print(f"epoch {epoch}: train value {tr['value']:.3f} action {tr['action']:.3f} | validation value {v['value_bce']:.3f} "
               f"(acc {v['value_accuracy']:.1%}) action {v['action_loss']:.3f} (top-1 {v['exact']:.1%}) "
               f"[{time.time() - t0:.0f} s]{mark}")
+        if hasattr(d, "source"):
+            per = [f"{os.path.basename(os.path.dirname(os.path.normpath(p))) or p} {value_bce(model, data, val_rows[d.source[val_rows] == i]):.3f}"
+                   for i, p in enumerate(d.paths) if (d.source[val_rows] == i).any()]
+            print("  validation who-wins loss by dataset: " + ", ".join(per))
         if epoch == 1 and labelled:
             note = "  <- should be near 0: check the featurizer" if masked / labelled > 0.01 else ""
             print(f"  labelled choices the network's legality mask rules out: {masked / labelled:.2%}{note}")

@@ -4,6 +4,7 @@
  *
  *   npm run featurize                      # all replays, as many processes as cores and free memory allow
  *   npm run featurize -- --jobs 4 --max 2000 --dir data/replays --out data/features
+ *   npm run featurize -- --dir data/selfplay --newest 30000 --out data/features-selfplay-v4   # only the latest run
  *
  * Output in data/features/<format>/:
  *   layout.json   field names and label codes (the contract with the Python side)
@@ -16,7 +17,7 @@
  */
 import { fork } from 'node:child_process';
 import { availableParallelism, freemem } from 'node:os';
-import { closeSync, mkdirSync, openSync, readFileSync, writeFileSync, writeSync } from 'node:fs';
+import { closeSync, mkdirSync, openSync, readFileSync, statSync, writeFileSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { REPLAY_DIR, ReplayStore } from '../src/data/replays.js';
@@ -32,7 +33,12 @@ const store = new ReplayStore(dir);
 const format = opt('format') ?? store.formats()[0];
 if (!format) { console.log('No replays found. Run: npm run fetch-replays'); process.exit(0); }
 const outDir = join(opt('out') ?? join(process.cwd(), 'data', 'features'), format);
-const ids = store.ids(format).sort().slice(0, opt('max') ? Number(opt('max')) : undefined);
+// --newest N: only the N most recently saved games (e.g. the latest self-play run); the shard
+// processes recompute the same list (same files, same times).
+const newest = opt('newest') ? Number(opt('newest')) : undefined;
+const byTime = (list: string[]) => list.map(id => ({ id, t: statSync(join(dir, format, `${id}.json.gz`)).mtimeMs }))
+	.sort((a, b) => b.t - a.t || (a.id < b.id ? -1 : 1)).slice(0, newest).map(x => x.id).sort();
+const ids = (newest ? byTime(store.ids(format)) : store.ids(format).sort()).slice(0, opt('max') ? Number(opt('max')) : undefined);
 const shardArg = opt('shard');
 
 if (!shardArg) {
