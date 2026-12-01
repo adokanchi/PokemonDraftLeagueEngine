@@ -3,18 +3,24 @@
  * (e.g. self-play where both sides mostly Protect).
  *
  *   npm run move-stats                       # data/selfplay and the downloaded replays
- *   npm run move-stats -- --dir data/selfplay --limit 5000
+ *   npm run move-stats -- --games 20000                  # how many games per source (default 5000; 'all')
+ *   npm run move-stats -- --dir data/selfplay --oldest   # the oldest games instead of the newest
+ *
+ * Takes the most recently saved games first, so after a new self-play run the stats are about it.
  *
  * Protect-like = Protect, Detect, Spiky Shield, King's Shield, Baneful Bunker, Silk Trap,
  * Burning Bulwark, Obstruct, Max Guard. Counts moves actually used (|move| lines, not
  * [from] effects), plus double Protects (both of a side's Pokémon Protecting the same turn).
  */
+import { statSync } from 'node:fs';
 import { join } from 'node:path';
 import { REPLAY_DIR, ReplayStore } from '../src/data/replays.js';
 
 const args = process.argv.slice(2);
 const opt = (name: string) => { const i = args.indexOf(`--${name}`); return i >= 0 ? args[i + 1] : undefined; };
-const limit = Number(opt('limit') ?? 5000);
+const n = opt('games') ?? opt('limit') ?? '5000';
+const limit = n === 'all' ? Infinity : Number(n);
+const oldest = args.includes('--oldest');
 const dirs = opt('dir') ? [opt('dir')!] : [join(process.cwd(), 'data', 'selfplay'), REPLAY_DIR];
 const PROTECT = new Set(['Protect', 'Detect', 'Spiky Shield', "King's Shield", 'Baneful Bunker', 'Silk Trap', 'Burning Bulwark', 'Obstruct', 'Max Guard']);
 
@@ -23,8 +29,11 @@ for (const dir of dirs) {
 	let games = 0, moves = 0, protects = 0, sideTurns = 0, doubles = 0;
 	const top = new Map<string, number>();
 	try {
-		for (const r of store.all()) {
+		const files = store.formats().flatMap(f => store.ids(f).map(id => ({ f, id, t: statSync(join(dir, f, `${id}.json.gz`)).mtimeMs })));
+		files.sort((a, b) => oldest ? a.t - b.t : b.t - a.t);
+		for (const { f, id } of files) {
 			if (games >= limit) break;
+			const r = store.load(f, id);
 			games++;
 			let turn: Record<string, string[]> = {};
 			const flush = () => {
