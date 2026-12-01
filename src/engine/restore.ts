@@ -157,7 +157,8 @@ export function restoreActive(p: Pokemon, mon: MonState, env: RestoreEnv) {
 		p.volatiles.choicelock = battle.initEffectState({ id: 'choicelock', target: p, move: mon.lastMove } as never) as never;
 	}
 	const lastMove = mon.lastMove ? dex.moves.get(mon.lastMove) : undefined;
-	if (lastMove?.stallingMove && mon.lastMoveTurn === turn - 1) p.addVolatile('stall');
+	// A failed Protect clears the stall counter (so the next one is a sure thing).
+	if (lastMove?.stallingMove && mon.lastMoveTurn === turn - 1 && mon.failedTurn !== turn - 1) p.addVolatile('stall');
 	if (toID(p.ability) === 'unburden' && stint?.itemLost && !p.item) p.addVolatile('unburden');
 	if (toID(p.ability) === 'supremeoverlord' && stint?.faintedAllies) p.abilityState.fallen = Math.min(5, stint.faintedAllies);
 }
