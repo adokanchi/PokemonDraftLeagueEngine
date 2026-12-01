@@ -50,6 +50,12 @@ export interface SolveOptions {
 	 * (which leaned to Protect). In value units (-1..1); 0 = off (plain equilibrium). Needs net.
 	 */
 	anchor?: number;
+	/**
+	 * Drop options below this share of the mix before playing it (default 0.05), then renormalise.
+	 * The mix's long tail is mostly unconverged noise (and, with anchoring, the network's spread):
+	 * sampling it played "1% of the mix" moves in practice.
+	 */
+	purify?: number;
 	/** Opponent replies used while narrowing. */
 	replies?: number;
 	/** Regret-matching iterations. */
@@ -430,7 +436,7 @@ interface Prepared {
 /** Draw the guesses of their team and rebuild the battle for each. */
 function prepare(input: SolveInput): Prepared {
 	const t0 = performance.now();
-	const o = { samples: 6, keep: 12, perSlot: 4, cover: 'them', anchor: 0, replies: 4, iterations: 3000, seed: 1, net: '', ...input.options } as Required<SolveOptions>;
+	const o = { samples: 6, keep: 12, perSlot: 4, cover: 'them', anchor: 0, purify: 0.05, replies: 4, iterations: 3000, seed: 1, net: '', ...input.options } as Required<SolveOptions>;
 	if (o.valueNet) o.value = 'net';
 	// The model picked for move prediction (--select action) has an overfit win estimate, so a
 	// --net alone scores with the formula; the win estimate comes from --value-net (or --value net).
@@ -605,6 +611,7 @@ function* search(p: Prepared): Generator<Cell[], SolveResult, number[]> {
 		: solveGame(matrices, weights, o.iterations);
 	const options = mine.map((choice, i) => ({ choice, label: describeChoice(battles[0]!, me, choice), p: sol.x[i]!, value: sol.values[i]! }))
 		.sort((a, b) => b.p - a.p || b.value - a.value);
+	purifyMix(options, o.purify);
 	const opp = new Map<string, number>();
 	battles.forEach((b, k) => theirs[k]!.forEach((t, j) => {
 		const label = describeChoice(b, them, t);
@@ -612,6 +619,15 @@ function* search(p: Prepared): Generator<Cell[], SolveResult, number[]> {
 	}));
 	const opponent = [...opp].map(([label, p]) => ({ label, p })).sort((a, b) => b.p - a.p).slice(0, 8);
 	return { options, value: sol.value, opponent, samples: battles.length, simulations, ms: performance.now() - p.t0, reference: battles[0]! };
+}
+
+/** Zero the shares below `min` (keeping the largest) and renormalise, in place. */
+export function purifyMix(options: { p: number }[], min: number): void {
+	if (!(min > 0) || !options.length) return;
+	const top = Math.max(...options.map(o => o.p));
+	for (const o of options) if (o.p < min && o.p < top) o.p = 0;
+	const t = options.reduce((a, o) => a + o.p, 0);
+	for (const o of options) o.p = t > 0 ? o.p / t : 1 / options.length;
 }
 
 /** One-turn search in this thread. */
