@@ -16,6 +16,8 @@
  *   --their-roster FILE[:KEY]  your drafted roster (marks your Megas for it)
  *   --threads N           worker threads for its search (default: all hardware threads but one)
  *   --samples N --keep N  search size (default 6 and 12, as in advise)
+ *   --anchor X            lean the mix toward the network's move prediction where the search can't
+ *                         tell options apart (default 0.03 with --net; 0 = plain equilibrium)
  *   --budget N            simulations per guess (default 10000: every combination when they fit, else
  *                         as many as fit, theirs first; replaces --keep; 'off' to use --keep)
  *   --challenge USER      challenge USER instead of waiting to be challenged
@@ -53,7 +55,7 @@ const client = new PracticeClient({
 	server: opt('server') ?? 'localhost:8000', name, team, formats: [format.formatId], megaStones,
 	bring: opt('bring')?.split(',').map(s => s.trim()),
 	// --net DIR: the trained network for team preview and in the search (--value/--prune to choose parts).
-	solve: { samples: Number(opt('samples') ?? 6), keep: Number(opt('keep') ?? 12), budget: opt('budget') === 'off' ? undefined : Number(opt('budget') ?? 10000), net: opt('net'), valueNet: opt('value-net'), value: opt('value') as 'net' | 'heuristic' | undefined, prune: opt('prune') as 'net' | 'search' | undefined, rollout: opt('rollout') === undefined ? undefined : Number(opt('rollout')) },
+	solve: { samples: Number(opt('samples') ?? 6), keep: Number(opt('keep') ?? 12), budget: opt('budget') === 'off' ? undefined : Number(opt('budget') ?? 10000), anchor: Number(opt('anchor') ?? (opt('net') ? 0.03 : 0)), net: opt('net'), valueNet: opt('value-net'), value: opt('value') as 'net' | 'heuristic' | undefined, prune: opt('prune') as 'net' | 'search' | undefined, rollout: opt('rollout') === undefined ? undefined : Number(opt('rollout')) },
 	pool, challenge: opt('challenge'),
 });
 await client.connect();
@@ -62,7 +64,7 @@ console.log(`${name} is waiting for challenges in "${format.dex.formats.get(form
 	const net = opt('net'), valueNet = opt('value-net'), budget = opt('budget') === 'off' ? undefined : Number(opt('budget') ?? 10000);
 	const value = valueNet ? `win estimate ${valueNet}` : net && opt('value') === 'net' ? `win estimate ${net}` : 'hand-written scoring';
 	const pruning = net && opt('prune') !== 'search' ? `pruning ${net}` : 'search pruning';
-	console.log(`Search: ${value}, ${pruning}, ${budget ? `up to ${budget} simulations per guess (all combinations when they fit)` : `${opt('keep') ?? 12} options per side`}, every opposing action considered.`);
+	console.log(`Search: ${value}, ${pruning}, ${budget ? `up to ${budget} simulations per guess (all combinations when they fit)` : `${opt('keep') ?? 12} options per side`}, every opposing action considered${opt('net') && Number(opt('anchor') ?? 0.03) > 0 ? `, mix anchored to the network (${opt('anchor') ?? 0.03})` : ''}.`);
 }
 console.log(`Open http://${opt('server') ?? 'localhost:8000'} in your browser and challenge ${name}. Ctrl+C to stop.`);
 process.on('SIGINT', () => { client.close(); void pool?.close().then(() => process.exit(0)); });
