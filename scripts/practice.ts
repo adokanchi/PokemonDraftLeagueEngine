@@ -58,5 +58,11 @@ const client = new PracticeClient({
 });
 await client.connect();
 console.log(`${name} is waiting for challenges in "${format.dex.formats.get(format.formatId).name}" (single games or Bo3), searching on ${threads} thread${threads > 1 ? 's' : ''}.`);
+{
+	const net = opt('net'), valueNet = opt('value-net'), budget = opt('budget') === 'off' ? undefined : Number(opt('budget') ?? 10000);
+	const value = valueNet ? `win estimate ${valueNet}` : net && opt('value') === 'net' ? `win estimate ${net}` : 'hand-written scoring';
+	const pruning = net && opt('prune') !== 'search' ? `pruning ${net}` : 'search pruning';
+	console.log(`Search: ${value}, ${pruning}, ${budget ? `up to ${budget} simulations per guess (all combinations when they fit)` : `${opt('keep') ?? 12} options per side`}, every opposing action considered.`);
+}
 console.log(`Open http://${opt('server') ?? 'localhost:8000'} in your browser and challenge ${name}. Ctrl+C to stop.`);
 process.on('SIGINT', () => { client.close(); void pool?.close().then(() => process.exit(0)); });
