@@ -5,6 +5,7 @@
  *   npm run arena -- 40 --vs self --net models/v1               # network search vs hand-written search
  *   npm run arena -- 40 --vs self --net models/v1 --policy      # network's own choice, no search, vs search
  *   --value net|heuristic, --prune net|search                   # which parts use the network (default: pruning only)
+ *   --budget N   # simulations per guess (all combinations when they fit; replaces --keep), --vs-budget
  *   --cover them|both|none  # also search every action of each opposing (or every) Pokémon once (default them)
  *   --value-net DIR   # score positions with this model's win estimate (e.g. models/v4v), pruning with --net
  *   --vs-net DIR, --vs-value, --vs-prune, --vs-policy           # the same for the opponent with --vs self
@@ -49,7 +50,8 @@ const base = { samples: opt('samples', 2), keep: opt('keep', 6), perSlot: opt('p
 const netOpts = (prefix: string) => {
 	const net = strOpt(`${prefix}net`), valueNet = strOpt(`${prefix}value-net`);
 	const cover = strOpt(`${prefix}cover`) as 'them' | 'both' | 'none' | undefined;
-	return net || valueNet ? { valueNet, cover, net, value: strOpt(`${prefix}value`) as 'net' | 'heuristic' | undefined, prune: strOpt(`${prefix}prune`) as 'net' | 'search' | undefined, rollout: strOpt(`${prefix}rollout`) === undefined ? undefined : Number(strOpt(`${prefix}rollout`)) } : {};
+	const budget = strOpt(`${prefix}budget`) === undefined ? undefined : Number(strOpt(`${prefix}budget`));
+	return net || valueNet ? { valueNet, cover, budget, net, value: strOpt(`${prefix}value`) as 'net' | 'heuristic' | undefined, prune: strOpt(`${prefix}prune`) as 'net' | 'search' | undefined, rollout: strOpt(`${prefix}rollout`) === undefined ? undefined : Number(strOpt(`${prefix}rollout`)) } : {};
 };
 const solve = { ...base, ...netOpts('') };
 const vsSolve = { ...base, ...netOpts('vs-') };

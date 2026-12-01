@@ -35,6 +35,13 @@ export interface SolveOptions {
 	 * (set up or switch while we Protect) were never in the search, so Protect looked free.
 	 */
 	cover?: 'them' | 'both' | 'none';
+	/**
+	 * Simulations per guess of their team (our options × theirs). When set, replaces `keep`: if
+	 * every combination fits, all are searched; otherwise each side keeps as many as fit, the
+	 * opponent first (a reply we never consider is a blind spot; a move of ours we skip only
+	 * costs that move). E.g. 10000 searches every combination mid-game, ~100 per side on turn 1.
+	 */
+	budget?: number;
 	/** Opponent replies used while narrowing. */
 	replies?: number;
 	/** Regret-matching iterations. */
@@ -412,15 +419,15 @@ function prepare(input: SolveInput): Prepared {
 }
 
 /** The `keep` choices the network rates highest for `side` in guess k (from that side's view). */
-function netPick(p: Prepared, k: number, side: SideIndex, legal: string[]): string[] {
-	if (legal.length <= p.o.keep) return legal;
+function netPick(p: Prepared, k: number, side: SideIndex, legal: string[], keep = p.o.keep): string[] {
+	if (legal.length <= keep) return legal;
 	const det = p.dets[k]!;
 	const sideId: SideId = side === 0 ? 'p1' : 'p2', other: SideId = side === 0 ? 'p2' : 'p1';
 	const own: NetSide = side === p.me ? p.own : { sets: det.teams[sideId], brought: det.teams[sideId].map(s => s.species) };
 	const megas = megaStonesOf({ [sideId]: own.sets, [other]: side === p.me ? det.teams[other] : p.own.sets });
 	const scores = policyScores(p.o.net, det.state, p.battles[k]!, side, own, megas, legal);
 	const cover = p.o.cover === 'both' || (p.o.cover === 'them' && side !== p.me);
-	return diversePick(legal, scores, p.o.keep, p.o.perSlot, cover);
+	return diversePick(legal, scores, keep, p.o.perSlot, cover);
 }
 
 /**
@@ -480,6 +487,16 @@ function topCombos(legal: string[], scores: number[], keep: number, perSlot: num
 	return picked;
 }
 
+/** How many of each side's choices to search: `keep` each, or as many as `budget` allows (theirs first). */
+export function searchSizes(o: { keep: number; budget?: number }, mine: number, theirs: number): { mine: number; theirs: number } {
+	if (!o.budget) return { mine: o.keep, theirs: o.keep };
+	if (mine * theirs <= o.budget) return { mine, theirs };
+	let t = Math.min(theirs, Math.max(o.keep, Math.floor(Math.sqrt(o.budget * 2))));
+	const m = Math.min(mine, Math.max(o.keep, Math.floor(o.budget / t)));
+	t = Math.min(theirs, Math.max(t, Math.floor(o.budget / m)));
+	return { mine: m, theirs: t };
+}
+
 /**
  * The search as a sequence of batches: each `yield` hands over cells to simulate and receives
  * their scores, so the same search runs in-process or across worker threads.
@@ -505,17 +522,18 @@ function* search(p: Prepared): Generator<Cell[], SolveResult, number[]> {
 	simulations += cells1.length;
 	const byChoice = new Map<string, number[]>();
 	cells1.forEach((cell, i) => { const a = byChoice.get(cell[1]) ?? []; a.push(v1[i]!); byChoice.set(cell[1], a); });
-	const mine = o.prune === 'net' ? netPick(p, 0, me, myLegal) : narrowPick(myLegal, c => meanOf(byChoice.get(c) ?? []), o.perSlot, o.keep);
+	const theirLegal = battles.map(b => legalChoices(b, them));
+	const keeps = searchSizes(o, myLegal.length, Math.max(...theirLegal.map(l => l.length)));
+	const mine = o.prune === 'net' ? netPick(p, 0, me, myLegal, keeps.mine) : narrowPick(myLegal, c => meanOf(byChoice.get(c) ?? []), o.perSlot, o.keep);
 
 	// 2. Narrow theirs in each guess against our best few.
 	const probes = mine.slice(0, Math.min(3, mine.length));
-	const theirLegal = battles.map(b => legalChoices(b, them));
 	const cells2: Cell[] = o.prune === 'net' ? [] : theirLegal.flatMap((legal, k) => narrowProbes(legal, o.keep).flatMap(c => probes.map(m => [k, m, c] as Cell)));
 	const v2 = cells2.length ? yield cells2 : [];
 	simulations += cells2.length;
 	const theirScore = new Map<string, number>(); // key k|choice -> sum of -value (NaN as 0)
 	cells2.forEach((cell, i) => { const key = `${cell[0]}|${cell[2]}`; theirScore.set(key, (theirScore.get(key) ?? 0) - (v2[i]! || 0)); });
-	const theirs = theirLegal.map((legal, k) => o.prune === 'net' ? netPick(p, k, them, legal) : narrowPick(legal, c => (theirScore.get(`${k}|${c}`) ?? 0) / probes.length, o.perSlot, o.keep));
+	const theirs = theirLegal.map((legal, k) => o.prune === 'net' ? netPick(p, k, them, legal, keeps.theirs) : narrowPick(legal, c => (theirScore.get(`${k}|${c}`) ?? 0) / probes.length, o.perSlot, o.keep));
 
 	// 3. Payoff matrices.
 	const cells3: Cell[] = battles.flatMap((_, k) => mine.flatMap(m => theirs[k]!.map(t => [k, m, t] as Cell)));
