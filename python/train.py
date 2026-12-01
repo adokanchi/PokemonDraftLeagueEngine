@@ -83,6 +83,7 @@ def load_all(specs):
     """Several datasets as one (game indices offset so they stay distinct). d.repeat[row] = times per epoch."""
     paths, repeats = zip(*(split_repeat(s) for s in specs))
     parts = [load_dataset(p, raw=True) for p in paths]
+    sizes = [len(x.labels) for x in parts]  # before parts[0] becomes the concatenation
     d = parts[0]
     for p, other in zip(paths[1:], parts[1:]):
         for k in ("version", "mon_ints", "mon_floats", "global_floats", "vocab_sizes"):
@@ -102,8 +103,8 @@ def load_all(specs):
         d.labels = np.concatenate([x.labels for x in parts])
         d.meta = np.concatenate(metas)
         d.games = [g for x in parts for g in x.games]
-    d.repeat = np.concatenate([np.full(len(x.labels), r, dtype=np.int64) for x, r in zip(parts, repeats)])
-    d.source = np.concatenate([np.full(len(x.labels), i, dtype=np.int64) for i, x in enumerate(parts)])
+    d.repeat = np.concatenate([np.full(n, r, dtype=np.int64) for n, r in zip(sizes, repeats)])
+    d.source = np.concatenate([np.full(n, i, dtype=np.int64) for i, n in enumerate(sizes)])
     d.paths = list(paths)
     return d
 
