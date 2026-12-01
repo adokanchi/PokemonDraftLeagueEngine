@@ -113,3 +113,13 @@ test('anchored equilibrium follows the prior when values are flat and the values
 	const b = solveAnchored(clear, [1], 2000, prior, py, 0.03);
 	expect(b.x[1]).toBeGreaterThan(0.99);
 });
+
+test('purifying a mix drops the tail and renormalises', async () => {
+	const { purifyMix } = await import('../src/engine/solver.js');
+	const mix = [{ p: 0.6 }, { p: 0.3 }, { p: 0.06 }, { p: 0.03 }, { p: 0.01 }];
+	purifyMix(mix, 0.05);
+	expect(mix.map(o => o.p)).toEqual([0.6 / 0.96, 0.3 / 0.96, 0.06 / 0.96, 0, 0]);
+	const flat = Array.from({ length: 40 }, () => ({ p: 1 / 40 }));
+	purifyMix(flat, 0.05);
+	expect(flat.reduce((a, o) => a + o.p, 0)).toBeCloseTo(1);
+});
