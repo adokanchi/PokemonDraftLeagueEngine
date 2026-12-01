@@ -42,6 +42,14 @@ export interface SolveOptions {
 	 * costs that move). E.g. 10000 searches every combination mid-game, ~100 per side on turn 1.
 	 */
 	budget?: number;
+	/**
+	 * Anchor the mix to the network's move prediction (KL-regularised equilibrium, as in
+	 * "piKL"): each side plays prior(a)·exp(value(a)/anchor). Where the search sees real
+	 * differences it overrides the prior; where its values are flat (most one-turn positions)
+	 * it plays like the strong players the network learned from instead of an arbitrary tie
+	 * (which leaned to Protect). In value units (-1..1); 0 = off (plain equilibrium). Needs net.
+	 */
+	anchor?: number;
 	/** Opponent replies used while narrowing. */
 	replies?: number;
 	/** Regret-matching iterations. */
@@ -242,6 +250,46 @@ function solveGame(matrices: number[][][], weights: number[], iterations: number
 	return { x: xs, ys, values, value };
 }
 
+/**
+ * KL-regularised equilibrium ("piKL-hedge" with a fixed temperature): each side's mix is
+ * prior·exp(average payoff so far / lambda), iterated; the second half is averaged. Log-priors
+ * are unnormalised log-probabilities from the network.
+ */
+export function solveAnchored(matrices: number[][][], weights: number[], iterations: number, priorX: number[], priorsY: number[][], lambda: number) {
+	const n = matrices[0]!.length;
+	const softmax = (logits: number[]) => { const m = Math.max(...logits); const e = logits.map(l => Math.exp(l - m)); const t = e.reduce((a, b) => a + b, 0); return e.map(v => v / t); };
+	let x = softmax(priorX);
+	let ys = priorsY.map(softmax);
+	const avgX = new Array(n).fill(0);
+	const avgY = matrices.map(m => new Array(m[0]!.length).fill(0));
+	const sumX = new Array(n).fill(0);
+	const sumY = matrices.map(m => new Array(m[0]!.length).fill(0));
+	let counted = 0;
+	for (let t = 1; t <= iterations; t++) {
+		const u = new Array(n).fill(0);
+		matrices.forEach((m, k) => {
+			const y = ys[k]!;
+			for (let i = 0; i < n; i++) { let v = 0; for (let j = 0; j < y.length; j++) v += m[i]![j]! * y[j]!; u[i] += weights[k]! * v; }
+			for (let j = 0; j < y.length; j++) { let v = 0; for (let i = 0; i < n; i++) v += m[i]![j]! * x[i]!; avgY[k]![j] += (-v - avgY[k]![j]) / t; }
+		});
+		for (let i = 0; i < n; i++) avgX[i] += (u[i]! - avgX[i]) / t;
+		x = softmax(priorX.map((l, i) => l + avgX[i]! / lambda));
+		ys = priorsY.map((py, k) => softmax(py.map((l, j) => l + avgY[k]![j]! / lambda)));
+		if (t > iterations / 2) {
+			counted++;
+			for (let i = 0; i < n; i++) sumX[i] += x[i]!;
+			ys.forEach((y, k) => y.forEach((v, j) => { sumY[k]![j] += v; }));
+		}
+	}
+	const xs = sumX.map(v => v / counted);
+	const yAvg = sumY.map(s => s.map(v => v / counted));
+	const values = new Array(n).fill(0);
+	matrices.forEach((m, k) => {
+		for (let i = 0; i < n; i++) { let v = 0; for (let j = 0; j < yAvg[k]!.length; j++) v += m[i]![j]! * yAvg[k]![j]!; values[i] += weights[k]! * v; }
+	});
+	return { x: xs, ys: yAvg, values, value: values.reduce((s, v, i) => s + v * xs[i]!, 0) };
+}
+
 export interface SolveInput {
 	state: KnownBattleState;
 	me: SideId;
@@ -368,6 +416,8 @@ export function buildDeterminization(d: Determinization): Battle {
 
 interface Prepared {
 	o: Required<SolveOptions>;
+	/** Network log-probabilities per `${guess}|${side}` and choice (filled by netPick). */
+	prior: Map<string, Map<string, number>>;
 	me: SideIndex;
 	them: SideIndex;
 	dets: Determinization[];
@@ -380,7 +430,7 @@ interface Prepared {
 /** Draw the guesses of their team and rebuild the battle for each. */
 function prepare(input: SolveInput): Prepared {
 	const t0 = performance.now();
-	const o = { samples: 6, keep: 12, perSlot: 4, cover: 'them', replies: 4, iterations: 3000, seed: 1, net: '', ...input.options } as Required<SolveOptions>;
+	const o = { samples: 6, keep: 12, perSlot: 4, cover: 'them', anchor: 0, replies: 4, iterations: 3000, seed: 1, net: '', ...input.options } as Required<SolveOptions>;
 	if (o.valueNet) o.value = 'net';
 	// The model picked for move prediction (--select action) has an overfit win estimate, so a
 	// --net alone scores with the formula; the win estimate comes from --value-net (or --value net).
@@ -415,17 +465,19 @@ function prepare(input: SolveInput): Prepared {
 		}
 	}
 	if (!battles.length) throw new Error('Could not rebuild the battle for any guess of their team');
-	return { o, me, them, dets, battles, rng, t0, own };
+	return { o, me, them, dets, battles, rng, t0, own, prior: new Map() };
 }
 
 /** The `keep` choices the network rates highest for `side` in guess k (from that side's view). */
 function netPick(p: Prepared, k: number, side: SideIndex, legal: string[], keep = p.o.keep): string[] {
-	if (legal.length <= keep) return legal;
+	if (legal.length <= keep && !p.o.anchor) return legal;
+	if (legal.length <= keep) keep = legal.length;
 	const det = p.dets[k]!;
 	const sideId: SideId = side === 0 ? 'p1' : 'p2', other: SideId = side === 0 ? 'p2' : 'p1';
 	const own: NetSide = side === p.me ? p.own : { sets: det.teams[sideId], brought: det.teams[sideId].map(s => s.species) };
 	const megas = megaStonesOf({ [sideId]: own.sets, [other]: side === p.me ? det.teams[other] : p.own.sets });
 	const scores = policyScores(p.o.net, det.state, p.battles[k]!, side, own, megas, legal);
+	p.prior.set(`${k}|${side}`, new Map(legal.map((c, i) => [c, scores[i]!])));
 	const cover = p.o.cover === 'both' || (p.o.cover === 'them' && side !== p.me);
 	return diversePick(legal, scores, keep, p.o.perSlot, cover);
 }
@@ -543,7 +595,14 @@ function* search(p: Prepared): Generator<Cell[], SolveResult, number[]> {
 	const matrices = battles.map((_, k) => mine.map(() => theirs[k]!.map(() => { const v = v3[idx++]!; return Number.isNaN(v) ? 0 : v; })));
 
 	// 4. Solve.
-	const sol = solveGame(matrices, weights, o.iterations);
+	const anchored = o.anchor > 0 && o.prune === 'net';
+	const priorOf = (k: number, side: SideIndex, choices: string[]) => {
+		const m = p.prior.get(`${k}|${side}`);
+		return choices.map(c => m?.get(c) ?? -20);
+	};
+	const sol = anchored
+		? solveAnchored(matrices, weights, o.iterations, priorOf(0, me, mine), theirs.map((t, k) => priorOf(k, them, t)), o.anchor)
+		: solveGame(matrices, weights, o.iterations);
 	const options = mine.map((choice, i) => ({ choice, label: describeChoice(battles[0]!, me, choice), p: sol.x[i]!, value: sol.values[i]! }))
 		.sort((a, b) => b.p - a.p || b.value - a.value);
 	const opp = new Map<string, number>();

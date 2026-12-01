@@ -101,3 +101,15 @@ test('search budget: everything when it fits, the opponent first when it does no
 	expect(big.theirs).toBeGreaterThan(big.mine);
 	expect(big.mine).toBeGreaterThanOrEqual(12);
 });
+
+test('anchored equilibrium follows the prior when values are flat and the values when they are not', async () => {
+	const { solveAnchored } = await import('../src/engine/solver.js');
+	const flat = [[[0, 0], [0, 0], [0, 0]]];
+	const prior = [Math.log(0.6), Math.log(0.3), Math.log(0.1)], py = [[Math.log(0.5), Math.log(0.5)]];
+	const a = solveAnchored(flat, [1], 2000, prior, py, 0.03);
+	expect(a.x[0]).toBeCloseTo(0.6, 2);
+	expect(a.x[2]).toBeCloseTo(0.1, 2);
+	const clear = [[[-0.5, -0.5], [0.5, 0.5], [-0.5, -0.5]]]; // option 2 is far better whatever they do
+	const b = solveAnchored(clear, [1], 2000, prior, py, 0.03);
+	expect(b.x[1]).toBeGreaterThan(0.99);
+});

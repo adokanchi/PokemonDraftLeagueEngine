@@ -6,6 +6,7 @@
  *   npm run arena -- 40 --vs self --net models/v1 --policy      # network's own choice, no search, vs search
  *   --value net|heuristic, --prune net|search                   # which parts use the network (default: pruning only)
  *   --budget N   # simulations per guess (all combinations when they fit; replaces --keep), --vs-budget
+ *   --anchor X   # lean the mix toward the network's move prediction (0.03 is a start; default 0), --vs-anchor
  *   --cover them|both|none  # also search every action of each opposing (or every) Pokémon once (default them)
  *   --value-net DIR   # score positions with this model's win estimate (e.g. models/v4v), pruning with --net
  *   --vs-net DIR, --vs-value, --vs-prune, --vs-policy           # the same for the opponent with --vs self
@@ -51,7 +52,8 @@ const netOpts = (prefix: string) => {
 	const net = strOpt(`${prefix}net`), valueNet = strOpt(`${prefix}value-net`);
 	const cover = strOpt(`${prefix}cover`) as 'them' | 'both' | 'none' | undefined;
 	const budget = strOpt(`${prefix}budget`) === undefined ? undefined : Number(strOpt(`${prefix}budget`));
-	return net || valueNet ? { valueNet, cover, budget, net, value: strOpt(`${prefix}value`) as 'net' | 'heuristic' | undefined, prune: strOpt(`${prefix}prune`) as 'net' | 'search' | undefined, rollout: strOpt(`${prefix}rollout`) === undefined ? undefined : Number(strOpt(`${prefix}rollout`)) } : {};
+	const anchor = strOpt(`${prefix}anchor`) === undefined ? undefined : Number(strOpt(`${prefix}anchor`));
+	return net || valueNet ? { valueNet, cover, budget, anchor, net, value: strOpt(`${prefix}value`) as 'net' | 'heuristic' | undefined, prune: strOpt(`${prefix}prune`) as 'net' | 'search' | undefined, rollout: strOpt(`${prefix}rollout`) === undefined ? undefined : Number(strOpt(`${prefix}rollout`)) } : {};
 };
 const solve = { ...base, ...netOpts('') };
 const vsSolve = { ...base, ...netOpts('vs-') };
@@ -62,7 +64,7 @@ const describe = (s: typeof solve, m?: string) => {
 	if (m === 'policy') return `network policy (${s.net})`;
 	const value = s.valueNet ? `value ${s.valueNet}` : s.net && s.value === 'net' ? `value ${s.net}` : 'hand-written value';
 	const prune = s.net && s.prune !== 'search' ? `pruning ${s.net}` : 'search pruning';
-	return `search with ${value}, ${prune}${s.rollout ? `, ${s.rollout}-turn rollouts` : ''}`;
+	return `search with ${value}, ${prune}${s.rollout ? `, ${s.rollout}-turn rollouts` : ''}${s.anchor ? `, anchored ${s.anchor}` : ''}${s.budget ? `, budget ${s.budget}` : ''}`;
 };
 const previewName = (p?: string, n?: string) => (p === 'net' ? `network preview (${n})` : p === 'random' ? 'random preview' : 'solver preview');
 console.log(`Bot: ${describe(solve, mode)}, ${previewName(preview, previewNet)}; opponent: ${vs === 'self' ? `${describe(vsSolve, vsMode)}, ${previewName(vsPreview, vsPreviewNet)}` : vs}`);
