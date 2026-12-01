@@ -241,6 +241,10 @@ export class BattleSession {
 		const pick = res.options.find(o => (r -= o.p) <= 0) ?? res.options[0]!;
 		const choice = this.toServer(res, pick.choice, req);
 		this.opts.note?.(`turn ${this.turnSeen}: ${pick.label} (${(100 * pick.p).toFixed(0)}% of the mix; expects ${res.value.toFixed(2)}, ${(res.ms / 1000).toFixed(1)} s)`);
+		// What it weighed: its best-rated options and what it expects from the opponent (for diagnosing odd play).
+		const top = [...res.options].sort((x, y) => y.value - x.value).slice(0, 5);
+		this.opts.note?.(`  options: ${top.map(o => `${o.label} ${o.value.toFixed(2)}${o.p >= 0.01 ? ` [${(100 * o.p).toFixed(0)}%]` : ''}`).join(' | ')}`);
+		this.opts.note?.(`  expects them: ${res.opponent.slice(0, 3).map(o => `${o.label} ${(100 * o.p).toFixed(0)}%`).join(' | ')}`);
 		this.choose(legal.includes(choice) ? choice : this.safest(legal));
 	}
 
