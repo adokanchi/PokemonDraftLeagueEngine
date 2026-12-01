@@ -35,7 +35,8 @@
 		"featurize": "tsx scripts/featurize.ts",
 		"check-net": "tsx scripts/check-net.ts",
 		"preview-bench": "tsx scripts/preview-bench.ts",
-		"selfplay": "tsx scripts/selfplay.ts"
+		"selfplay": "tsx scripts/selfplay.ts",
+		"move-stats": "tsx scripts/move-stats.ts"
 	},
 	"devDependencies": {
 		"@types/node": "^22.10.0",
