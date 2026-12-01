@@ -91,3 +91,13 @@ test('cover adds every action of each Pokémon at least once', async () => {
 	}
 	expect(covered.slice(0, plain.length)).toEqual(plain);
 });
+
+test('search budget: everything when it fits, the opponent first when it does not', async () => {
+	const { searchSizes } = await import('../src/engine/solver.js');
+	expect(searchSizes({ keep: 12 }, 100, 100)).toEqual({ mine: 12, theirs: 12 });
+	expect(searchSizes({ keep: 12, budget: 10000 }, 94, 106)).toEqual({ mine: 94, theirs: 106 });
+	const big = searchSizes({ keep: 12, budget: 10000 }, 174, 314);
+	expect(big.mine * big.theirs).toBeLessThanOrEqual(10000);
+	expect(big.theirs).toBeGreaterThan(big.mine);
+	expect(big.mine).toBeGreaterThanOrEqual(12);
+});
