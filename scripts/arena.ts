@@ -4,7 +4,8 @@
  * With a trained network (python/train.py + export.py):
  *   npm run arena -- 40 --vs self --net models/v1               # network search vs hand-written search
  *   npm run arena -- 40 --vs self --net models/v1 --policy      # network's own choice, no search, vs search
- *   --value net|heuristic, --prune net|search                   # which parts use the network (default both)
+ *   --value net|heuristic, --prune net|search                   # which parts use the network (default: pruning only)
+ *   --value-net DIR   # score positions with this model's win estimate (e.g. models/v4v), pruning with --net
  *   --vs-net DIR, --vs-value, --vs-prune, --vs-policy           # the same for the opponent with --vs self
  *   --teams replays [--dir DIR]   # real teams from held-out replays (sets guessed from what each game showed),
  *                                 # each pair played twice with sides swapped; default: random teams
@@ -41,18 +42,24 @@ const vsPreviewNet = strOpt('vs-preview-net') ?? strOpt('vs-net') ?? strOpt('pre
 const vsReplacements = strOpt('vs-replacements') as ArenaGame['vsReplacements'];
 const replacements = strOpt('replacements') as ArenaGame['replacements'];
 // With a network, every game's thread has a network thread beside it: half as many games at once.
-const usesNet = ['--net', '--vs-net', '--preview-net', '--vs-preview-net'].some(f => args.includes(f));
+const usesNet = ['--net', '--vs-net', '--value-net', '--vs-value-net', '--preview-net', '--vs-preview-net'].some(f => args.includes(f));
 const jobs = Math.max(1, Math.min(games, opt('jobs', usesNet ? Math.max(1, Math.floor((defaultThreads() + 1) / 2)) : defaultThreads())));
 const base = { samples: opt('samples', 2), keep: opt('keep', 6), perSlot: opt('perslot', 3), replies: opt('replies', 2), iterations: 1500 };
 const netOpts = (prefix: string) => {
-	const net = strOpt(`${prefix}net`);
-	return net ? { net, value: strOpt(`${prefix}value`) as 'net' | 'heuristic' | undefined, prune: strOpt(`${prefix}prune`) as 'net' | 'search' | undefined, rollout: strOpt(`${prefix}rollout`) === undefined ? undefined : Number(strOpt(`${prefix}rollout`)) } : {};
+	const net = strOpt(`${prefix}net`), valueNet = strOpt(`${prefix}value-net`);
+	return net || valueNet ? { valueNet, net, value: strOpt(`${prefix}value`) as 'net' | 'heuristic' | undefined, prune: strOpt(`${prefix}prune`) as 'net' | 'search' | undefined, rollout: strOpt(`${prefix}rollout`) === undefined ? undefined : Number(strOpt(`${prefix}rollout`)) } : {};
 };
 const solve = { ...base, ...netOpts('') };
 const vsSolve = { ...base, ...netOpts('vs-') };
 const mode = args.includes('--policy') ? 'policy' as const : undefined;
 const vsMode = args.includes('--vs-policy') ? 'policy' as const : undefined;
-const describe = (s: typeof solve, m?: string) => !('net' in s) || !s.net ? 'hand-written search' : m === 'policy' ? `network policy (${s.net})` : `search with network ${[s.value !== 'heuristic' && 'value', s.prune !== 'search' && 'pruning'].filter(Boolean).join(' + ')}, ${s.rollout ?? 0}-turn rollouts (${s.net})`;
+const describe = (s: typeof solve, m?: string) => {
+	if (!('net' in s) || (!s.net && !s.valueNet)) return 'hand-written search';
+	if (m === 'policy') return `network policy (${s.net})`;
+	const value = s.valueNet ? `value ${s.valueNet}` : s.net && s.value === 'net' ? `value ${s.net}` : 'hand-written value';
+	const prune = s.net && s.prune !== 'search' ? `pruning ${s.net}` : 'search pruning';
+	return `search with ${value}, ${prune}${s.rollout ? `, ${s.rollout}-turn rollouts` : ''}`;
+};
 const previewName = (p?: string, n?: string) => (p === 'net' ? `network preview (${n})` : p === 'random' ? 'random preview' : 'solver preview');
 console.log(`Bot: ${describe(solve, mode)}, ${previewName(preview, previewNet)}; opponent: ${vs === 'self' ? `${describe(vsSolve, vsMode)}, ${previewName(vsPreview, vsPreviewNet)}` : vs}`);
 

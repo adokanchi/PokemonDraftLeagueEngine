@@ -6,7 +6,7 @@
  *   npm run replay-bench                      # 200 positions
  *   npm run replay-bench -- --n 500 --threads 8 --min-rating 1500
  *   npm run replay-bench -- --no-usage        # uniform set priors (to compare with usage stats)
- *   npm run replay-bench -- --net models/v1   # search with the network (value + pruning), plus its own choice
+ *   npm run replay-bench -- --net models/v1   # search with network pruning (add --value-net DIR for its win estimate), plus its own choice
  *   --value net|heuristic --prune net|search  # which parts of the search use the network
  *   --rollout N  # turns played by the network's policy after the searched turn (default 0)
  *   --net models/v1 --policy-only --n 2000    # just the network's own choice (fast: no search)
@@ -95,7 +95,7 @@ const games = [...byGame.keys()].sort();
 for (let i = games.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [games[i], games[j]] = [games[j]!, games[i]!]; }
 const picked = games.slice(0, n).map(id => { const l = byGame.get(id)!; return l[Math.floor(rng() * l.length)]!; });
 console.log(`${format}: ${byGame.size} held-out games with ${whose}s' choices; benchmarking ${picked.length} positions`);
-console.log(`prior: ${prior.source}; search: ${samples} guesses, ${keep} options per side, ${threads} threads${net ? `; network ${net} (value: ${value ?? 'net'}, pruning: ${prune ?? 'net'})` : ''}\n`);
+console.log(`prior: ${prior.source}; search: ${samples} guesses, ${keep} options per side, ${threads} threads${net ? `; network ${net} (value: ${value ?? 'heuristic'}, pruning: ${prune ?? 'net'})` : ''}\n`);
 
 type Score = { action: number; full: number };
 const tally: Record<string, Score> = {};
