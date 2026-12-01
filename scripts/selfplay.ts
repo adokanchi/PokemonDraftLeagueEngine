@@ -15,6 +15,8 @@
  *   --prune net|search        fastest setup that measured best) / how it picks options (default net)
  *   --teams replays|random    teams from training replays (default; never held-out ones) or random
  *   --samples N --keep N      search size (default 2, 6)
+ *   --budget N                simulations per guess (all combinations when they fit; replaces --keep)
+ *   --anchor X                lean the mix toward the network's move prediction (practice uses 0.03)
  *   --jobs N                  games at once (default: half the threads with a network, else all but one)
  *   --out DIR                 where games go (default data/selfplay); resumable: new games get new ids
  *   --seed N                  run seed (default: from the clock, so runs differ)
@@ -36,7 +38,7 @@ const games = num('games', 200);
 const net = strOpt('net');
 const solve = {
 	samples: num('samples', 2), keep: num('keep', 6), perSlot: 3, replies: 2, iterations: 1500,
-	...(net ? { net, valueNet: strOpt('value-net'), value: (strOpt('value') ?? 'heuristic') as 'net' | 'heuristic', prune: (strOpt('prune') ?? 'net') as 'net' | 'search', rollout: num('rollout', 0) } : {}),
+	...(net ? { net, valueNet: strOpt('value-net'), value: (strOpt('value') ?? 'heuristic') as 'net' | 'heuristic', prune: (strOpt('prune') ?? 'net') as 'net' | 'search', rollout: num('rollout', 0), anchor: num('anchor', 0), ...(strOpt('budget') ? { budget: num('budget', 0) } : {}) } : {}),
 };
 const jobs = Math.max(1, Math.min(games, num('jobs', net ? Math.max(1, Math.floor((defaultThreads() + 1) / 2)) : defaultThreads())));
 const seed = num('seed', Date.now() % 100000);
