@@ -76,3 +76,18 @@ test('network pruning keeps attacks that are split across targets', async () => 
 	expect(picked.some(c => c.endsWith('switch 3') || c.startsWith('switch 3'))).toBe(true); // switches kept too
 	expect(picked).toHaveLength(12);
 });
+
+test('cover adds every action of each Pokémon at least once', async () => {
+	const { diversePick } = await import('../src/engine/solver.js');
+	// A rare set-up move (move 4, no target) that never makes the top combinations.
+	const opts: [string, number][] = [['move 1 1', 0.3], ['move 1 2', 0.3], ['move 2 1', 0.15], ['move 2 2', 0.15], ['move 3', 0.08], ['switch 3', 0.019], ['move 4', 0.001]];
+	const legal: string[] = [], scores: number[] = [];
+	for (const [x, px] of opts) for (const [y, py] of opts) { if (x === y && x.startsWith('switch')) continue; legal.push(`${x}, ${y}`); scores.push(Math.log(px * py)); }
+	const plain = diversePick(legal, scores, 6, 3);
+	expect(plain.some(c => c.split(', ').includes('move 4'))).toBe(false);
+	const covered = diversePick(legal, scores, 6, 3, true);
+	for (const a of ['move 1', 'move 2', 'move 3', 'move 4', 'switch 3']) {
+		for (const slot of [0, 1]) expect(covered.some(c => c.split(', ')[slot]!.startsWith(a))).toBe(true);
+	}
+	expect(covered.slice(0, plain.length)).toEqual(plain);
+});

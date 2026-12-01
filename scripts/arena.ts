@@ -5,6 +5,7 @@
  *   npm run arena -- 40 --vs self --net models/v1               # network search vs hand-written search
  *   npm run arena -- 40 --vs self --net models/v1 --policy      # network's own choice, no search, vs search
  *   --value net|heuristic, --prune net|search                   # which parts use the network (default: pruning only)
+ *   --cover them|both|none  # also search every action of each opposing (or every) Pokémon once (default them)
  *   --value-net DIR   # score positions with this model's win estimate (e.g. models/v4v), pruning with --net
  *   --vs-net DIR, --vs-value, --vs-prune, --vs-policy           # the same for the opponent with --vs self
  *   --teams replays [--dir DIR]   # real teams from held-out replays (sets guessed from what each game showed),
@@ -47,7 +48,8 @@ const jobs = Math.max(1, Math.min(games, opt('jobs', usesNet ? Math.max(1, Math.
 const base = { samples: opt('samples', 2), keep: opt('keep', 6), perSlot: opt('perslot', 3), replies: opt('replies', 2), iterations: 1500 };
 const netOpts = (prefix: string) => {
 	const net = strOpt(`${prefix}net`), valueNet = strOpt(`${prefix}value-net`);
-	return net || valueNet ? { valueNet, net, value: strOpt(`${prefix}value`) as 'net' | 'heuristic' | undefined, prune: strOpt(`${prefix}prune`) as 'net' | 'search' | undefined, rollout: strOpt(`${prefix}rollout`) === undefined ? undefined : Number(strOpt(`${prefix}rollout`)) } : {};
+	const cover = strOpt(`${prefix}cover`) as 'them' | 'both' | 'none' | undefined;
+	return net || valueNet ? { valueNet, cover, net, value: strOpt(`${prefix}value`) as 'net' | 'heuristic' | undefined, prune: strOpt(`${prefix}prune`) as 'net' | 'search' | undefined, rollout: strOpt(`${prefix}rollout`) === undefined ? undefined : Number(strOpt(`${prefix}rollout`)) } : {};
 };
 const solve = { ...base, ...netOpts('') };
 const vsSolve = { ...base, ...netOpts('vs-') };

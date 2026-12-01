@@ -28,6 +28,13 @@ export interface SolveOptions {
 	keep?: number;
 	/** Actions kept per Pokémon when combining. */
 	perSlot?: number;
+	/**
+	 * With network pruning, also search every action of each Pokémon at least once (its likeliest
+	 * target, with the partner's likeliest action), not only the `keep` likeliest combinations:
+	 * 'them' (default), 'both' or 'none'. Without it the opponent's unusual but strong replies
+	 * (set up or switch while we Protect) were never in the search, so Protect looked free.
+	 */
+	cover?: 'them' | 'both' | 'none';
 	/** Opponent replies used while narrowing. */
 	replies?: number;
 	/** Regret-matching iterations. */
@@ -366,7 +373,7 @@ interface Prepared {
 /** Draw the guesses of their team and rebuild the battle for each. */
 function prepare(input: SolveInput): Prepared {
 	const t0 = performance.now();
-	const o = { samples: 6, keep: 12, perSlot: 4, replies: 4, iterations: 3000, seed: 1, net: '', ...input.options } as Required<SolveOptions>;
+	const o = { samples: 6, keep: 12, perSlot: 4, cover: 'them', replies: 4, iterations: 3000, seed: 1, net: '', ...input.options } as Required<SolveOptions>;
 	if (o.valueNet) o.value = 'net';
 	// The model picked for move prediction (--select action) has an overfit win estimate, so a
 	// --net alone scores with the formula; the win estimate comes from --value-net (or --value net).
@@ -412,7 +419,8 @@ function netPick(p: Prepared, k: number, side: SideIndex, legal: string[]): stri
 	const own: NetSide = side === p.me ? p.own : { sets: det.teams[sideId], brought: det.teams[sideId].map(s => s.species) };
 	const megas = megaStonesOf({ [sideId]: own.sets, [other]: side === p.me ? det.teams[other] : p.own.sets });
 	const scores = policyScores(p.o.net, det.state, p.battles[k]!, side, own, megas, legal);
-	return diversePick(legal, scores, p.o.keep, p.o.perSlot);
+	const cover = p.o.cover === 'both' || (p.o.cover === 'them' && side !== p.me);
+	return diversePick(legal, scores, p.o.keep, p.o.perSlot, cover);
 }
 
 /**
@@ -422,10 +430,28 @@ function netPick(p: Prepared, k: number, side: SideIndex, legal: string[]): stri
  * filled the list with Protect/switch combinations and the search never saw an attack.
  * Instead: per Pokémon, its `perSlot` likeliest actions (move or switch-in, probability summed
  * over targets and Mega); every combination of those (attack + attack included), each with its
- * likeliest target/Mega variant, ranked by the actions' summed probabilities.
+ * likeliest target/Mega variant, ranked by the actions' summed probabilities. With `cover`, then
+ * add each Pokémon's remaining actions once (best-scoring joint choice containing it).
  */
-export function diversePick(legal: string[], scores: number[], keep: number, perSlot: number): string[] {
+export function diversePick(legal: string[], scores: number[], keep: number, perSlot: number, cover = false): string[] {
 	if (legal.length <= keep) return legal;
+	const picked = topCombos(legal, scores, keep, perSlot);
+	if (!cover) return picked.map(i => legal[i]!);
+	const actionOf = (part: string) => /^(move \d|switch \d)/.exec(part)?.[1] ?? part;
+	const parts = legal.map(c => c.split(', ').map(actionOf));
+	const best = new Map<string, number>(); // "slot|action" -> best-scoring legal choice with it
+	parts.forEach((p, i) => p.forEach((a, s) => { const key = `${s}|${a}`; const j = best.get(key); if (j === undefined || scores[i]! > scores[j]!) best.set(key, i); }));
+	const covered = new Set(picked.flatMap(i => parts[i]!.map((a, s) => `${s}|${a}`)));
+	const extra = [...best].filter(([key]) => !covered.has(key)).map(([, i]) => i).sort((a, b) => scores[b]! - scores[a]!);
+	for (const i of extra) {
+		if (parts[i]!.every((a, s) => covered.has(`${s}|${a}`))) continue; // an earlier extra covered it
+		picked.push(i);
+		parts[i]!.forEach((a, s) => covered.add(`${s}|${a}`));
+	}
+	return picked.map(i => legal[i]!);
+}
+
+function topCombos(legal: string[], scores: number[], keep: number, perSlot: number): number[] {
 	const actionOf = (part: string) => /^(move \d|switch \d)/.exec(part)?.[1] ?? part;
 	const parts = legal.map(c => c.split(', ').map(actionOf));
 	const slots = Math.max(...parts.map(p => p.length));
@@ -451,7 +477,7 @@ export function diversePick(legal: string[], scores: number[], keep: number, per
 			if (!picked.includes(i)) picked.push(i);
 		}
 	}
-	return picked.map(i => legal[i]!);
+	return picked;
 }
 
 /**
