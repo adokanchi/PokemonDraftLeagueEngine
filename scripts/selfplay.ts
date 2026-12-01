@@ -10,6 +10,7 @@
  *
  * Options:
  *   --net DIR                 network for the search (without it: the hand-written search)
+ *   --value-net DIR           score positions with this model's win estimate (pruning still uses --net)
  *   --value net|heuristic     how the search scores positions (default with --net: heuristic, the
  *   --prune net|search        fastest setup that measured best) / how it picks options (default net)
  *   --teams replays|random    teams from training replays (default; never held-out ones) or random
@@ -35,7 +36,7 @@ const games = num('games', 200);
 const net = strOpt('net');
 const solve = {
 	samples: num('samples', 2), keep: num('keep', 6), perSlot: 3, replies: 2, iterations: 1500,
-	...(net ? { net, value: (strOpt('value') ?? 'heuristic') as 'net' | 'heuristic', prune: (strOpt('prune') ?? 'net') as 'net' | 'search', rollout: num('rollout', 0) } : {}),
+	...(net ? { net, valueNet: strOpt('value-net'), value: (strOpt('value') ?? 'heuristic') as 'net' | 'heuristic', prune: (strOpt('prune') ?? 'net') as 'net' | 'search', rollout: num('rollout', 0) } : {}),
 };
 const jobs = Math.max(1, Math.min(games, num('jobs', net ? Math.max(1, Math.floor((defaultThreads() + 1) / 2)) : defaultThreads())));
 const seed = num('seed', Date.now() % 100000);
@@ -56,7 +57,7 @@ const teamsFor = (g: number) => {
 	}
 	return currentPair;
 };
-console.log(`Self-play: ${games} games, ${jobs} at a time, ${net ? `search with network ${net} (value ${solve.value}, pruning ${solve.prune})` : 'hand-written search'}; `
+console.log(`Self-play: ${games} games, ${jobs} at a time, ${net ? `search with network ${net} (value ${solve.valueNet ?? solve.value}, pruning ${solve.prune})` : 'hand-written search'}; `
 	+ `${useReplays ? 'teams from training replays, each pair played from both sides' : 'random teams'} → ${join(strOpt('out') ?? 'data/selfplay', format)}`);
 console.log('Starting games (the first progress line comes after 20 finish, about a minute)...');
 

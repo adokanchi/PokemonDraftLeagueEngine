@@ -45,6 +45,11 @@ export interface SolveOptions {
 	 * can't see that Protect only delays a KO; a short policy rollout lets the KO land.
 	 */
 	rollout?: number;
+	/**
+	 * A different model directory for the win estimate (implies value 'net'), so pruning can use the
+	 * best move-prediction model and scoring the best win-estimate model (e.g. v4 for --select action, v4v for value).
+	 */
+	valueNet?: string;
 }
 
 export interface OptionResult {
@@ -362,11 +367,14 @@ interface Prepared {
 function prepare(input: SolveInput): Prepared {
 	const t0 = performance.now();
 	const o = { samples: 6, keep: 12, perSlot: 4, replies: 4, iterations: 3000, seed: 1, net: '', ...input.options } as Required<SolveOptions>;
-	o.value ??= o.net ? 'net' : 'heuristic';
+	if (o.valueNet) o.value = 'net';
+	// The model picked for move prediction (--select action) has an overfit win estimate, so a
+	// --net alone scores with the formula; the win estimate comes from --value-net (or --value net).
+	o.value ??= 'heuristic';
 	o.prune ??= o.net ? 'net' : 'search';
 	o.rollout ??= 0;
 	if (o.rollout > 0 && !o.net) throw new Error('rollout needs options.net (a model directory)');
-	if ((o.value === 'net' || o.prune === 'net') && !o.net) throw new Error('value/prune "net" needs options.net (a model directory)');
+	if (((o.value === 'net' && !o.valueNet) || o.prune === 'net') && !o.net) throw new Error('value/prune "net" needs options.net (a model directory)');
 	const own: NetSide = { sets: input.fullTeam ?? input.myTeam, brought: input.brought ?? input.myTeam.map(s => s.species) };
 	const rng = makeRng(o.seed);
 	const me: SideIndex = input.me === 'p1' ? 0 : 1;
@@ -383,7 +391,7 @@ function prepare(input: SolveInput): Prepared {
 			if (zoro) state = withZoroarkAs(state, themId, sample.zoroarkIdent, zoro.species);
 		}
 		const det: Determinization = { state, teams: { [input.me]: input.myTeam, [themId]: sample.sets } as Record<SideId, PokemonSet[]>, seed: o.seed * 1000 + k };
-		if (o.value === 'net') det.net = { dir: o.net, own };
+		if (o.value === 'net') det.net = { dir: o.valueNet || o.net, own };
 		if (o.rollout > 0) det.rollout = { dir: o.net, own, turns: o.rollout };
 		try {
 			const battle = buildDeterminization(det);
