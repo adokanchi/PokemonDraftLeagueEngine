@@ -54,6 +54,14 @@ def parse():
                         "(for --value heuristic / pruning), or who-wins only")
     a.add_argument("--min-rating", type=int, default=0, help="train only on games rated at least this (unrated games have 0)")
     a.add_argument("--max-rows", type=int, default=0, help="use only the first N positions (quick tests)")
+    a.add_argument("--positions-per-game", type=int, default=0,
+                   help="each epoch, train on at most this many random positions per game (times its DIR:N); "
+                        "0 = all. 2-3 stops the who-wins head memorising games (AlphaZero samples positions too)")
+    a.add_argument("--init", default="", help="start from this model.pt (its size settings replace --d/--layers/--heads)")
+    a.add_argument("--freeze-trunk", action="store_true",
+                   help="with --init: train only the who-wins head on the frozen network (e.g. --init models/v3/model.pt)")
+    a.add_argument("--search-weight", type=float, default=0.0,
+                   help="who-wins target = (1-w) x result + w x the search's own estimate, where self-play recorded it")
     a.add_argument("--device", default="auto")
     a.add_argument("--seed", type=int, default=1)
     return a.parse_args()
@@ -89,6 +97,10 @@ def load_all(specs):
         for k in ("version", "mon_ints", "mon_floats", "global_floats", "vocab_sizes"):
             if other.layout[k] != d.layout[k]:
                 raise SystemExit(f"{p} has a different {k} from {paths[0]}: rebuild both with the same featurize")
+    width = max(x.labels.shape[1] for x in parts)
+    for x in parts:  # older featurize output has no search_value column: unknown (-128)
+        if x.labels.shape[1] < width:
+            x.labels = np.concatenate([x.labels, np.full((len(x.labels), width - x.labels.shape[1]), -128, dtype=x.labels.dtype)], axis=1)
     if len(parts) > 1:
         for p, x, r in zip(paths, parts, repeats):
             print(f"  {p}: {len(x.labels)} positions from {len(x.games)} games" + (f", repeated {r}x" if r > 1 else ""))
@@ -124,10 +136,24 @@ def value_bce(model, data, rows, batch=4096):
     return tot / max(1, n)
 
 
+SEARCH_WEIGHT = 0.0  # set from --search-weight
+
+
+def value_target(labels):
+    """P(win) target: the result, mixed with the search's estimate where self-play recorded one."""
+    won = (labels[:, 6] > 0).float()
+    if SEARCH_WEIGHT <= 0 or labels.shape[1] < 8:
+        return won
+    sv = labels[:, 7]
+    known = sv > -128
+    est = (sv.float() / 127 + 1) / 2
+    return torch.where(known, (1 - SEARCH_WEIGHT) * won + SEARCH_WEIGHT * est, won)
+
+
 def losses(model, ints, floats, labels, loser_weight, can_mega_col):
     out = model(ints, floats)
     result = labels[:, 6]
-    value = F.binary_cross_entropy_with_logits(out["value"].float(), (result > 0).float())
+    value = F.binary_cross_entropy_with_logits(out["value"].float(), value_target(labels))
     w_row = torch.where(result > 0, 1.0, loser_weight)
     B = ints.shape[0]
     ar = torch.arange(B, device=ints.device)
@@ -248,8 +274,21 @@ def evaluate(model, data, rows, d, freq, can_mega_col, loser_weight, winners_onl
     }
 
 
+def epoch_rows(base_rows, games, repeat, k, rng):
+    """At most k x repeat random positions from each game (base_rows: unique training rows)."""
+    r = rng.random(len(base_rows))
+    order = np.lexsort((r, games[base_rows]))
+    gs = games[base_rows][order]
+    start = np.r_[0, np.flatnonzero(gs[1:] != gs[:-1]) + 1]
+    rank = np.arange(len(gs)) - np.repeat(start, np.diff(np.r_[start, len(gs)]))
+    rows = base_rows[order]
+    return rows[rank < k * repeat[rows]]
+
+
 def main():
+    global SEARCH_WEIGHT
     args = parse()
+    SEARCH_WEIGHT = args.search_weight
     torch.manual_seed(args.seed)
     np.random.seed(args.seed)
     device = ("cuda" if torch.cuda.is_available() else "cpu") if args.device == "auto" else args.device
@@ -269,6 +308,7 @@ def main():
     if args.min_rating:
         train &= d.meta[:, 3] >= args.min_rating
     train_rows, val_rows, test_rows = (np.nonzero(x)[0] for x in (train, val, held))
+    base_train = train_rows
     train_rows = np.repeat(train_rows, d.repeat[train_rows])  # DIR:N oversampling
     if not len(val_rows):  # tiny datasets (--max-rows): validate on a slice of training rows
         val_rows = train_rows[: max(1, len(train_rows) // 20)]
@@ -276,9 +316,27 @@ def main():
 
     data = Data(d, device)
     freq = frequent_table(d.ints[train_rows], d.labels[train_rows])
-    model = Net(layout, props, d=args.d, layers=args.layers, heads=args.heads, dropout=args.dropout, id_dropout=args.id_dropout).to(device)
-    print(f"model: {sum(p.numel() for p in model.parameters()) / 1e6:.1f}M parameters")
-    opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
+    if args.init:
+        ck = torch.load(args.init, map_location=device, weights_only=False)
+        model = Net(layout, props, **ck["config"]).to(device)
+        model.load_state_dict(ck["state"])
+        print(f"starting from {args.init} (epoch {ck.get('epoch')})")
+    else:
+        model = Net(layout, props, d=args.d, layers=args.layers, heads=args.heads, dropout=args.dropout, id_dropout=args.id_dropout).to(device)
+    if args.freeze_trunk:
+        if not args.init:
+            raise SystemExit("--freeze-trunk needs --init (a trained model to freeze)")
+        for name, p in model.named_parameters():
+            p.requires_grad = name.startswith("value_head.")
+    trainable = [p for p in model.parameters() if p.requires_grad]
+    print(f"model: {sum(p.numel() for p in model.parameters()) / 1e6:.1f}M parameters"
+          + (f", training {sum(p.numel() for p in trainable) / 1e3:.0f}K (who-wins head only)" if args.freeze_trunk else ""))
+    opt = torch.optim.AdamW(trainable, lr=args.lr, weight_decay=args.weight_decay)
+    rng = np.random.default_rng(args.seed)
+    games_of_row = d.meta[:, 0]
+    if args.positions_per_game:
+        train_rows = epoch_rows(base_train, games_of_row, d.repeat, args.positions_per_game, rng)
+        print(f"  {args.positions_per_game} positions per game: {len(train_rows)} training positions per epoch")
     steps_per_epoch = max(1, math.ceil(len(train_rows) / args.batch))
     total = steps_per_epoch * args.epochs
     warmup = max(1, total // 50)
@@ -288,15 +346,21 @@ def main():
     best, history = float("inf"), []
     started = time.time()
     for epoch in range(1, args.epochs + 1):
+        if args.positions_per_game and epoch > 1:
+            train_rows = epoch_rows(base_train, games_of_row, d.repeat, args.positions_per_game, rng)
         perm = torch.from_numpy(np.random.permutation(train_rows)).to(device)
+        if args.freeze_trunk:
+            model.eval()  # frozen trunk: no dropout there
+            model.value_head.train()
         sums, masked, labelled = {"value": 0.0, "action": 0.0, "target": 0.0, "mega": 0.0}, 0, 0
         t0 = time.time()
-        for step in range(steps_per_epoch):
+        steps = max(1, math.ceil(len(train_rows) / args.batch))
+        for step in range(steps):
             idx = perm[step * args.batch:(step + 1) * args.batch]
             ints, floats, labels = data.batch(idx)
             with torch.autocast(device_type="cuda", dtype=torch.bfloat16, enabled=amp):
                 l, st, _ = losses(model, ints, floats, labels, args.loser_weight, can_mega_col)
-            loss = args.value_weight * l["value"] + l["action"] + 0.5 * l["target"] + 0.2 * l["mega"]
+            loss = l["value"] if args.freeze_trunk else args.value_weight * l["value"] + l["action"] + 0.5 * l["target"] + 0.2 * l["mega"]
             opt.zero_grad(set_to_none=True)
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
@@ -308,7 +372,7 @@ def main():
             labelled += st["labelled"]
         v = evaluate(model, data, val_rows, d, freq, can_mega_col, args.loser_weight, winners_only=False)
         score = {"both": v["value_bce"] + v["action_loss"], "action": v["action_loss"], "value": v["value_bce"]}[args.select]
-        tr = {k: x / steps_per_epoch for k, x in sums.items()}
+        tr = {k: x / steps for k, x in sums.items()}
         history.append({"epoch": epoch, "train": tr, "validation": v, "seconds": time.time() - t0})
         mark = ""
         if score < best:

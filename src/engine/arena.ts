@@ -46,8 +46,17 @@ export interface ArenaResult {
 	/** Milliseconds per solver decision. */
 	timings: number[];
 	/** With `record`: the spectator log and both teams (p1, p2). */
-	record?: { log: string; teams: [PokemonSet[], PokemonSet[]] };
+	record?: { log: string; teams: [PokemonSet[], PokemonSet[]]; values?: SearchValues };
 }
+
+function searchValues(policies: [Policy, Policy]): SearchValues | undefined {
+	const out: SearchValues = {};
+	policies.forEach((p, i) => { if (p instanceof SolverBot) for (const [turn, v] of p.values) out[`${turn}p${i + 1}`] = Math.round(v * 1000) / 1000; });
+	return Object.keys(out).length ? out : undefined;
+}
+
+/** The search's own estimate per turn and side (self-play records it as a steadier training target). */
+export type SearchValues = Record<string, number>;
 
 export function playArenaGame({ game: g, vs, solve, preview, vsPreview, vsReplacements, replacements, vsSolve, mode, vsMode, teams, previewNet, vsPreviewNet, record }: ArenaGame): ArenaResult {
 	const solverSide = g % 2;
@@ -60,6 +69,6 @@ export function playArenaGame({ game: g, vs, solve, preview, vsPreview, vsReplac
 	const me = solverSide === 0 ? 'A' : 'B';
 	return {
 		game: g, result: !res.winner ? 'tied' : res.winner === me ? 'won' : 'lost', turns: res.turns, timings: bot.timings, rejected: res.rejected.length ? res.rejected : undefined,
-		record: record ? { log: viewOfLog(battle.log).join('\n'), teams: [t1, t2] } : undefined,
+		record: record ? { log: viewOfLog(battle.log).join('\n'), teams: [t1, t2], values: searchValues(policies) } : undefined,
 	};
 }

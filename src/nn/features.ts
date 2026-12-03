@@ -246,7 +246,7 @@ export function layout(vocab: Vocab) {
 		mon_ints: MON_INTS, mon_floats: MON_FLOATS, global_floats: GLOBAL_FLOATS,
 		vocab_sizes: { species: vocab.species.length, moves: vocab.moves.length, items: vocab.items.length, abilities: vocab.abilities.length },
 		statuses: STATUSES, volatiles: VOLATILES,
-		labels: ['action_a', 'target_a', 'mega_a', 'action_b', 'target_b', 'mega_b', 'result'],
+		labels: ['action_a', 'target_a', 'mega_a', 'action_b', 'target_b', 'mega_b', 'result', 'search_value'],
 		label_codes: {
 			action: '-1 unknown/none, 0-3 move index in the token\'s moves, 4-9 switch to own team index 0-5',
 			target: '-1 needed but not shown, 0 none needed, 1 foe a, 2 foe b, 3 ally, 4 self',

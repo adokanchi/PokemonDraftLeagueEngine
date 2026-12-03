@@ -76,7 +76,7 @@ const save = (g: number, r: ArenaResult) => {
 	if (r.rejected) console.log(`  game ${base + g}: Showdown refused ${r.rejected.join('; ')} (played another legal option)`);
 	turns += r.turns;
 	if (r.record && r.result !== 'tied') {
-		out.save(format, { id: `selfplay-${base + g}`, format: 'self-play', players: ['A', 'B'], uploadtime: Math.floor(Date.now() / 1000), rating: null, log: r.record.log, teams: r.record.teams });
+		out.save(format, { id: `selfplay-${base + g}`, format: 'self-play', players: ['A', 'B'], uploadtime: Math.floor(Date.now() / 1000), rating: null, log: r.record.log, teams: r.record.teams, values: r.record.values });
 		saved++;
 	}
 	if (done % 20 === 0 || done === games) {

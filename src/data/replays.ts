@@ -32,6 +32,8 @@ export interface Replay extends ReplayEntry {
 	log: string;
 	/** Self-play games (npm run selfplay): both sides' true sets, p1's then p2's, in team order. */
 	teams?: [PokemonSet[], PokemonSet[]];
+	/** Self-play: the search's value (-1..1, that side's view) when it chose, keyed `${turn}p1`/`${turn}p2`. */
+	values?: Record<string, number>;
 }
 
 export type Fetcher = (url: string) => Promise<{ ok: boolean; status: number; text(): Promise<string> }>;

@@ -58,7 +58,7 @@ export function encodeSlot(l: SlotLabel | null | undefined, slot: number, f: Fea
 	return [idx, target, l.mega ? 1 : 0];
 }
 
-export function gameExamples(id: string, log: string, vocab: Vocab, opts: { prior?: SetPrior; teams?: [PokemonSet[], PokemonSet[]] } = {}): Example[] {
+export function gameExamples(id: string, log: string, vocab: Vocab, opts: { prior?: SetPrior; teams?: [PokemonSet[], PokemonSet[]]; values?: Record<string, number> } = {}): Example[] {
 	const lines = log.split('\n');
 	const labels = labelLog(lines);
 	if (!labels.winner || changesFormat(lines) || unsupportedSpecies(lines).length) return [];
@@ -86,7 +86,10 @@ export function gameExamples(id: string, log: string, vocab: Vocab, opts: { prio
 			if (!o || !t) continue;
 			const features = featurize({ state: parser.state, me: side, ownSets: o.sets, megaStones: megas, vocab, shuffle: m => shuffled(m, rng) });
 			const a = encodeSlot(t.slots[0], 0, features), b = encodeSlot(t.slots[1], 1, features);
-			out.push({ turn, side, features, labels: Int8Array.from([...a, ...b, labels.winner === side ? 1 : -1]) });
+			// The search's value when it chose this turn (self-play), -128 when unknown.
+			const v = opts.values?.[`${turn}${side}`];
+			const searchValue = v === undefined ? -128 : Math.round(Math.max(-1, Math.min(1, v)) * 127);
+			out.push({ turn, side, features, labels: Int8Array.from([...a, ...b, labels.winner === side ? 1 : -1, searchValue]) });
 		}
 	}
 	return out;

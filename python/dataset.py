@@ -5,7 +5,7 @@
     d.ints      # (rows, 12, 9) int16: species, item, ability, move1-4, status, position per token
     d.floats    # (rows, 12 * mon floats + global floats) float32 in [-1, 1] (int8, value * 127, with raw=True)
     d.mon_floats(), d.global_floats()
-    d.labels    # (rows, 7) int8: action_a, target_a, mega_a, action_b, target_b, mega_b, result
+    d.labels    # (rows, 7 or 8) int8: action_a, target_a, mega_a, action_b, target_b, mega_b, result[, search_value x127, -128 unknown]
     d.meta      # (rows, 5) int32: game, turn, side, rating, held_out
 
 Tokens 0-5 are the deciding player's team, 6-11 the opponent's, each in team preview order.
