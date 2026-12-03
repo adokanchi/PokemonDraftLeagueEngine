@@ -45,6 +45,8 @@ export class SolverBot implements Policy {
 	private fed = 0;
 	private rng: () => number;
 	readonly timings: number[] = [];
+	/** The search's value of each turn it decided (its own point of view), by battle turn. */
+	readonly values = new Map<number, number>();
 	last?: SolveResult;
 
 	constructor(private opts: SolverBotOptions = {}) {
@@ -113,6 +115,7 @@ export class SolverBot implements Policy {
 			});
 			this.last = res;
 			this.timings.push(res.ms);
+			if (!battle.sides[side]!.pokemon.some(p => p.isActive && p.fainted)) this.values.set(battle.turn, res.value);
 			let pick = res.options[0]!;
 			if (this.opts.play !== 'best') {
 				let r = this.rng();

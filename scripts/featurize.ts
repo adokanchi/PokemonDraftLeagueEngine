@@ -12,7 +12,7 @@
  *   properties.json  types, base stats, move power/category/target/flags... per vocab row
  *   games.txt     replay id per game index
  *   per shard k:  ints-k.i16 (rows × 12 × 9), floats-k.i8 (rows × (12 × mon floats + global), value/127),
- *                 labels-k.i8 (rows × 7), meta-k.i32 (rows × 5: game, turn, side, rating, held out)
+ *                 labels-k.i8 (rows × 8; the last is the search's value ×127 in self-play, -128 unknown), meta-k.i32 (rows × 5: game, turn, side, rating, held out)
  * Read with python/dataset.py.
  */
 import { fork } from 'node:child_process';
@@ -102,7 +102,7 @@ for (let g = k; g < ids.length; g += n) {
 	let ex, replay;
 	try {
 		replay = store.load(format, id);
-		ex = gameExamples(id, replay.log, vocab, { prior, teams: replay.teams });
+		ex = gameExamples(id, replay.log, vocab, { prior, teams: replay.teams, values: replay.values });
 	} catch (e) {
 		stats.failed++;
 		if (stats.failed <= 3) console.warn(`${id}: ${(e as Error).message.split('\n')[0]}`);
