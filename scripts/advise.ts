@@ -28,7 +28,7 @@ import type { SideId } from '../src/state/types.js';
 
 const args = process.argv.slice(2);
 const opt = (name: string) => { const i = args.indexOf(`--${name}`); return i >= 0 ? args[i + 1] : undefined; };
-const valueFlags = new Set(['--as', '--team', '--turn', '--bring', '--their-roster', '--samples', '--keep', '--zoroark', '--threads', '--net', '--value', '--prune', '--rollout', '--value-net', '--budget', '--anchor']);
+const valueFlags = new Set(['--as', '--team', '--turn', '--bring', '--their-roster', '--samples', '--keep', '--zoroark', '--threads', '--net', '--value', '--prune', '--rollout', '--value-net', '--budget', '--anchor', '--depth', '--width2']);
 const file = args.find((a, i) => !a.startsWith('--') && !valueFlags.has(args[i - 1] ?? ''));
 const me = opt('as') as SideId | undefined;
 const teamFile = opt('team');
@@ -87,7 +87,7 @@ if (!zArg) {
 }
 const threads = Number(opt('threads') ?? defaultThreads());
 const net = opt('net');
-const netOptions = net ? { net, anchor: opt('anchor') === undefined ? undefined : Number(opt('anchor')), budget: opt('budget') === undefined ? undefined : Number(opt('budget')), valueNet: opt('value-net'), value: opt('value') as 'net' | 'heuristic' | undefined, prune: opt('prune') as 'net' | 'search' | undefined, rollout: opt('rollout') === undefined ? undefined : Number(opt('rollout')) } : {};
+const netOptions = net ? { net, depth: opt('depth') === '2' ? 2 as const : undefined, width2: opt('width2') === undefined ? undefined : Number(opt('width2')), anchor: opt('anchor') === undefined ? undefined : Number(opt('anchor')), budget: opt('budget') === undefined ? undefined : Number(opt('budget')), valueNet: opt('value-net'), value: opt('value') as 'net' | 'heuristic' | undefined, prune: opt('prune') as 'net' | 'search' | undefined, rollout: opt('rollout') === undefined ? undefined : Number(opt('rollout')) } : {};
 const input = { state, me, myTeam, fullTeam: ownTeam, model, options: { samples, keep, ...netOptions }, ownZoroark };
 let res;
 if (threads > 1) {

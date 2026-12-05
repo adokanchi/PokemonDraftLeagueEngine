@@ -6,6 +6,7 @@
  *   npm run arena -- 40 --vs self --net models/v1 --policy      # network's own choice, no search, vs search
  *   --value net|heuristic, --prune net|search                   # which parts use the network (default: pruning only)
  *   --budget N   # simulations per guess (all combinations when they fit; replaces --keep), --vs-budget
+ *   --depth 2 --width2 N   # search a second turn with N likeliest choices per side (default 6), --vs-depth/--vs-width2
  *   --anchor X   # lean the mix toward the network's move prediction (0.03 is a start; default 0), --vs-anchor
  *   --cover them|both|none  # also search every action of each opposing (or every) Pokémon once (default them)
  *   --value-net DIR   # score positions with this model's win estimate (e.g. models/v4v), pruning with --net
@@ -53,7 +54,9 @@ const netOpts = (prefix: string) => {
 	const cover = strOpt(`${prefix}cover`) as 'them' | 'both' | 'none' | undefined;
 	const budget = strOpt(`${prefix}budget`) === undefined ? undefined : Number(strOpt(`${prefix}budget`));
 	const anchor = strOpt(`${prefix}anchor`) === undefined ? undefined : Number(strOpt(`${prefix}anchor`));
-	return net || valueNet ? { valueNet, cover, budget, anchor, net, value: strOpt(`${prefix}value`) as 'net' | 'heuristic' | undefined, prune: strOpt(`${prefix}prune`) as 'net' | 'search' | undefined, rollout: strOpt(`${prefix}rollout`) === undefined ? undefined : Number(strOpt(`${prefix}rollout`)) } : {};
+	const depth = strOpt(`${prefix}depth`) === '2' ? 2 as const : undefined;
+	const width2 = strOpt(`${prefix}width2`) === undefined ? undefined : Number(strOpt(`${prefix}width2`));
+	return net || valueNet ? { valueNet, cover, budget, anchor, depth, width2, net, value: strOpt(`${prefix}value`) as 'net' | 'heuristic' | undefined, prune: strOpt(`${prefix}prune`) as 'net' | 'search' | undefined, rollout: strOpt(`${prefix}rollout`) === undefined ? undefined : Number(strOpt(`${prefix}rollout`)) } : {};
 };
 const solve = { ...base, ...netOpts('') };
 const vsSolve = { ...base, ...netOpts('vs-') };
@@ -64,7 +67,7 @@ const describe = (s: typeof solve, m?: string) => {
 	if (m === 'policy') return `network policy (${s.net})`;
 	const value = s.valueNet ? `value ${s.valueNet}` : s.net && s.value === 'net' ? `value ${s.net}` : 'hand-written value';
 	const prune = s.net && s.prune !== 'search' ? `pruning ${s.net}` : 'search pruning';
-	return `search with ${value}, ${prune}${s.rollout ? `, ${s.rollout}-turn rollouts` : ''}${s.anchor ? `, anchored ${s.anchor}` : ''}${s.budget ? `, budget ${s.budget}` : ''}`;
+	return `search with ${value}, ${prune}${s.rollout ? `, ${s.rollout}-turn rollouts` : ''}${s.anchor ? `, anchored ${s.anchor}` : ''}${s.depth === 2 ? `, 2 turns (width ${s.width2 ?? 6})` : ''}${s.budget ? `, budget ${s.budget}` : ''}`;
 };
 const previewName = (p?: string, n?: string) => (p === 'net' ? `network preview (${n})` : p === 'random' ? 'random preview' : 'solver preview');
 console.log(`Bot: ${describe(solve, mode)}, ${previewName(preview, previewNet)}; opponent: ${vs === 'self' ? `${describe(vsSolve, vsMode)}, ${previewName(vsPreview, vsPreviewNet)}` : vs}`);

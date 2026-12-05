@@ -56,6 +56,14 @@ export interface SolveOptions {
 	 * sampling it played "1% of the mix" moves in practice.
 	 */
 	purify?: number;
+	/**
+	 * Turns searched: 1 (default) or 2. With 2, each simulated turn is followed by a second one
+	 * where each side considers its `width2` likeliest choices (network policy), solved as its own
+	 * small game; needs `net`. `budget` then counts both turns (first-turn combinations shrink).
+	 */
+	depth?: 1 | 2;
+	/** Choices per side on the second turn (default 6). */
+	width2?: number;
 	/** Opponent replies used while narrowing. */
 	replies?: number;
 	/** Regret-matching iterations. */
@@ -323,6 +331,8 @@ export interface Determinization {
 	net?: { dir: string; own: NetSide };
 	/** Play this many turns with the network's policy (model directory) after the searched turn. */
 	rollout?: { dir: string; own: NetSide; turns: number };
+	/** Search a second turn after each cell: `width` likeliest choices per side (network model directory). */
+	depth2?: { dir: string; own: NetSide; width: number };
 }
 
 /** Simulate cells: in-process, or spread over worker threads (see pool.ts). Results in order. */
@@ -335,8 +345,8 @@ export function runCell(battles: Battle[], me: SideIndex, cell: Cell): number {
 
 /** Score a batch of cells: with the network if the guesses carry one (batched), else one by one. */
 export function runCells(battles: Battle[], me: SideIndex, cells: Cell[], dets?: Determinization[]): number[] {
-	const net = dets?.[0]?.net, ro = dets?.[0]?.rollout;
-	if (!net && !ro) return cells.map(c => runCell(battles, me, c));
+	const net = dets?.[0]?.net, ro = dets?.[0]?.rollout, d2 = dets?.[0]?.depth2;
+	if (!net && !ro && !d2) return cells.map(c => runCell(battles, me, c));
 	const meId: SideId = me === 0 ? 'p1' : 'p2', themId: SideId = me === 0 ? 'p2' : 'p1';
 	const values = new Array<number>(cells.length).fill(NaN);
 	const byGuess = new Map<number, number[]>();
@@ -345,14 +355,73 @@ export function runCells(battles: Battle[], me: SideIndex, cells: Cell[], dets?:
 		const det = dets![k]!;
 		let leaves = idx.map(i => playLeaf(battles[k]!, me, cells[i]![1], cells[i]![2]));
 		if (ro) leaves = rolloutLeaves(leaves, det, me, ro);
-		if (net) {
+		const score = (bs: (Battle | undefined)[]): number[] => {
+			if (!net) return bs.map(b => (b ? evaluate(b, me) : NaN));
 			const megas = megaStonesOf({ [meId]: net.own.sets, [themId]: det.teams[themId] });
-			leafValues(net.dir, det.state, meId, net.own, megas, leaves).forEach((v, j) => { values[idx[j]!] = v; });
-		} else {
-			leaves.forEach((b, j) => { values[idx[j]!] = b ? evaluate(b, me) : NaN; });
-		}
+			return leafValues(net.dir, det.state, meId, net.own, megas, bs);
+		};
+		(d2 ? secondTurnValues(leaves, det, me, d2, score) : score(leaves)).forEach((v, j) => { values[idx[j]!] = v; });
 	}
 	return values;
+}
+
+/**
+ * Depth 2: the value of each leaf is the equilibrium value of the next turn, searched with the
+ * `width` likeliest choices per side (network policy, one batched call for all leaves) and its
+ * cells scored by `score`. Leaves that ended or can't be continued are scored directly.
+ */
+export function secondTurnValues(leaves: (Battle | undefined)[], det: Determinization, me: SideIndex, d2: { dir: string; own: NetSide; width: number }, score: (bs: (Battle | undefined)[]) => number[]): number[] {
+	const meId: SideId = me === 0 ? 'p1' : 'p2', themId: SideId = me === 0 ? 'p2' : 'p1';
+	const them = (1 - me) as SideIndex;
+	const sides = { [meId]: d2.own, [themId]: { sets: det.teams[themId], brought: det.teams[themId].map(s => s.species) } } as Record<SideId, NetSide>;
+	const megas = megaStonesOf({ [meId]: d2.own.sets, [themId]: det.teams[themId] });
+	const jobs: { leaf: number; side: SideIndex; legal: string[]; f: ReturnType<typeof features> }[] = [];
+	leaves.forEach((b, i) => {
+		if (!b || b.ended) return;
+		try {
+			const pending = sidesNeedingChoice(b);
+			if (!pending.includes(me) || !pending.includes(them)) return;
+			const state = leafState(det.state, b, meId);
+			for (const side of [me, them]) {
+				const legal = legalChoices(b, side);
+				if (!legal.length) return;
+				const id: SideId = side === 0 ? 'p1' : 'p2';
+				jobs.push({ leaf: i, side, legal, f: features(state, id, sides[id], megas) });
+			}
+		} catch { /* scored directly */ }
+	});
+	const options = new Map<number, Partial<Record<SideIndex, string[]>>>();
+	if (jobs.length) {
+		const outs = getNet(d2.dir).run(jobs.map(j => j.f));
+		jobs.forEach((j, n) => {
+			const scores = choiceLogProbs(outs[n]!, j.f, leaves[j.leaf]!, j.side, j.legal);
+			const o = options.get(j.leaf) ?? {};
+			o[j.side] = diversePick(j.legal, scores, d2.width, 3);
+			options.set(j.leaf, o);
+		});
+	}
+	const children: (Battle | undefined)[] = [];
+	const shape = new Map<number, [rows: number, cols: number, start: number]>();
+	for (const [i, o] of options) {
+		const mine = o[me], theirs = o[them];
+		if (!mine?.length || !theirs?.length) continue;
+		shape.set(i, [mine.length, theirs.length, children.length]);
+		for (const a of mine) for (const t of theirs) children.push(playLeaf(leaves[i]!, me, a, t));
+	}
+	const childValues = children.length ? score(children) : [];
+	const direct = score(leaves.map((b, i) => (shape.has(i) ? undefined : b)));
+	return leaves.map((_, i) => {
+		const sh = shape.get(i);
+		if (!sh) return direct[i]!;
+		const [rows, cols, start] = sh;
+		const cell = (r: number, c: number) => childValues[start + r * cols + c]!;
+		const ok: number[] = [];
+		for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) if (Number.isFinite(cell(r, c))) ok.push(cell(r, c));
+		if (!ok.length) return NaN;
+		const fill = ok.reduce((a, b) => a + b, 0) / ok.length;
+		const m = Array.from({ length: rows }, (_, r) => Array.from({ length: cols }, (_, c) => (Number.isFinite(cell(r, c)) ? cell(r, c) : fill)));
+		return solveGame([m], [1], 300).value;
+	});
 }
 
 /**
@@ -436,7 +505,7 @@ interface Prepared {
 /** Draw the guesses of their team and rebuild the battle for each. */
 function prepare(input: SolveInput): Prepared {
 	const t0 = performance.now();
-	const o = { samples: 6, keep: 12, perSlot: 4, cover: 'them', anchor: 0, purify: 0.05, replies: 4, iterations: 3000, seed: 1, net: '', ...input.options } as Required<SolveOptions>;
+	const o = { samples: 6, keep: 12, perSlot: 4, cover: 'them', anchor: 0, purify: 0.05, depth: 1, width2: 6, replies: 4, iterations: 3000, seed: 1, net: '', ...input.options } as Required<SolveOptions>;
 	if (o.valueNet) o.value = 'net';
 	// The model picked for move prediction (--select action) has an overfit win estimate, so a
 	// --net alone scores with the formula; the win estimate comes from --value-net (or --value net).
@@ -444,6 +513,7 @@ function prepare(input: SolveInput): Prepared {
 	o.prune ??= o.net ? 'net' : 'search';
 	o.rollout ??= 0;
 	if (o.rollout > 0 && !o.net) throw new Error('rollout needs options.net (a model directory)');
+	if (o.depth === 2 && !o.net) throw new Error('depth 2 needs options.net (a model directory)');
 	if (((o.value === 'net' && !o.valueNet) || o.prune === 'net') && !o.net) throw new Error('value/prune "net" needs options.net (a model directory)');
 	const own: NetSide = { sets: input.fullTeam ?? input.myTeam, brought: input.brought ?? input.myTeam.map(s => s.species) };
 	const rng = makeRng(o.seed);
@@ -463,6 +533,7 @@ function prepare(input: SolveInput): Prepared {
 		const det: Determinization = { state, teams: { [input.me]: input.myTeam, [themId]: sample.sets } as Record<SideId, PokemonSet[]>, seed: o.seed * 1000 + k };
 		if (o.value === 'net') det.net = { dir: o.valueNet || o.net, own };
 		if (o.rollout > 0) det.rollout = { dir: o.net, own, turns: o.rollout };
+		if (o.depth === 2) det.depth2 = { dir: o.net, own, width: o.width2 };
 		try {
 			const battle = buildDeterminization(det);
 			if (legalChoices(battle, me).length && legalChoices(battle, them).length) { dets.push(det); battles.push(battle); }
@@ -581,7 +652,8 @@ function* search(p: Prepared): Generator<Cell[], SolveResult, number[]> {
 	const byChoice = new Map<string, number[]>();
 	cells1.forEach((cell, i) => { const a = byChoice.get(cell[1]) ?? []; a.push(v1[i]!); byChoice.set(cell[1], a); });
 	const theirLegal = battles.map(b => legalChoices(b, them));
-	const keeps = searchSizes(o, myLegal.length, Math.max(...theirLegal.map(l => l.length)));
+	// With depth 2 every first-turn cell costs up to width2² second-turn simulations.
+	const keeps = searchSizes(o.depth === 2 && o.budget ? { ...o, budget: Math.max(1, Math.floor(o.budget / (o.width2 * o.width2))) } : o, myLegal.length, Math.max(...theirLegal.map(l => l.length)));
 	const mine = o.prune === 'net' ? netPick(p, 0, me, myLegal, keeps.mine) : narrowPick(myLegal, c => meanOf(byChoice.get(c) ?? []), o.perSlot, o.keep);
 
 	// 2. Narrow theirs in each guess against our best few.
