@@ -56,7 +56,8 @@ const netOpts = (prefix: string) => {
 	const anchor = strOpt(`${prefix}anchor`) === undefined ? undefined : Number(strOpt(`${prefix}anchor`));
 	const depth = strOpt(`${prefix}depth`) === '2' ? 2 as const : undefined;
 	const width2 = strOpt(`${prefix}width2`) === undefined ? undefined : Number(strOpt(`${prefix}width2`));
-	return net || valueNet ? { valueNet, cover, budget, anchor, depth, width2, net, value: strOpt(`${prefix}value`) as 'net' | 'heuristic' | undefined, prune: strOpt(`${prefix}prune`) as 'net' | 'search' | undefined, rollout: strOpt(`${prefix}rollout`) === undefined ? undefined : Number(strOpt(`${prefix}rollout`)) } : {};
+	const cover2 = args.includes(`--${prefix}cover2`) || undefined;
+	return net || valueNet ? { valueNet, cover, budget, anchor, depth, width2, cover2, net, value: strOpt(`${prefix}value`) as 'net' | 'heuristic' | undefined, prune: strOpt(`${prefix}prune`) as 'net' | 'search' | undefined, rollout: strOpt(`${prefix}rollout`) === undefined ? undefined : Number(strOpt(`${prefix}rollout`)) } : {};
 };
 const solve = { ...base, ...netOpts('') };
 const vsSolve = { ...base, ...netOpts('vs-') };
@@ -67,7 +68,7 @@ const describe = (s: typeof solve, m?: string) => {
 	if (m === 'policy') return `network policy (${s.net})`;
 	const value = s.valueNet ? `value ${s.valueNet}` : s.net && s.value === 'net' ? `value ${s.net}` : 'hand-written value';
 	const prune = s.net && s.prune !== 'search' ? `pruning ${s.net}` : 'search pruning';
-	return `search with ${value}, ${prune}${s.rollout ? `, ${s.rollout}-turn rollouts` : ''}${s.anchor ? `, anchored ${s.anchor}` : ''}${s.depth === 2 ? `, 2 turns (width ${s.width2 ?? 6})` : ''}${s.budget ? `, budget ${s.budget}` : ''}`;
+	return `search with ${value}, ${prune}${s.rollout ? `, ${s.rollout}-turn rollouts` : ''}${s.anchor ? `, anchored ${s.anchor}` : ''}${s.depth === 2 ? `, 2 turns (width ${s.width2 ?? 6}${s.cover2 ? ', all their replies' : ''})` : ''}${s.budget ? `, budget ${s.budget}` : ''}`;
 };
 const previewName = (p?: string, n?: string) => (p === 'net' ? `network preview (${n})` : p === 'random' ? 'random preview' : 'solver preview');
 console.log(`Bot: ${describe(solve, mode)}, ${previewName(preview, previewNet)}; opponent: ${vs === 'self' ? `${describe(vsSolve, vsMode)}, ${previewName(vsPreview, vsPreviewNet)}` : vs}`);

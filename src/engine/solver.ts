@@ -64,6 +64,8 @@ export interface SolveOptions {
 	depth?: 1 | 2;
 	/** Choices per side on the second turn (default 6). */
 	width2?: number;
+	/** On the second turn, also give the opponent every action once (as `cover` does on the first). */
+	cover2?: boolean;
 	/** Opponent replies used while narrowing. */
 	replies?: number;
 	/** Regret-matching iterations. */
@@ -332,7 +334,7 @@ export interface Determinization {
 	/** Play this many turns with the network's policy (model directory) after the searched turn. */
 	rollout?: { dir: string; own: NetSide; turns: number };
 	/** Search a second turn after each cell: `width` likeliest choices per side (network model directory). */
-	depth2?: { dir: string; own: NetSide; width: number };
+	depth2?: { dir: string; own: NetSide; width: number; cover?: boolean };
 }
 
 /** Simulate cells: in-process, or spread over worker threads (see pool.ts). Results in order. */
@@ -370,7 +372,7 @@ export function runCells(battles: Battle[], me: SideIndex, cells: Cell[], dets?:
  * `width` likeliest choices per side (network policy, one batched call for all leaves) and its
  * cells scored by `score`. Leaves that ended or can't be continued are scored directly.
  */
-export function secondTurnValues(leaves: (Battle | undefined)[], det: Determinization, me: SideIndex, d2: { dir: string; own: NetSide; width: number }, score: (bs: (Battle | undefined)[]) => number[]): number[] {
+export function secondTurnValues(leaves: (Battle | undefined)[], det: Determinization, me: SideIndex, d2: { dir: string; own: NetSide; width: number; cover?: boolean }, score: (bs: (Battle | undefined)[]) => number[]): number[] {
 	const meId: SideId = me === 0 ? 'p1' : 'p2', themId: SideId = me === 0 ? 'p2' : 'p1';
 	const them = (1 - me) as SideIndex;
 	const sides = { [meId]: d2.own, [themId]: { sets: det.teams[themId], brought: det.teams[themId].map(s => s.species) } } as Record<SideId, NetSide>;
@@ -396,7 +398,7 @@ export function secondTurnValues(leaves: (Battle | undefined)[], det: Determiniz
 		jobs.forEach((j, n) => {
 			const scores = choiceLogProbs(outs[n]!, j.f, leaves[j.leaf]!, j.side, j.legal);
 			const o = options.get(j.leaf) ?? {};
-			o[j.side] = diversePick(j.legal, scores, d2.width, 3);
+			o[j.side] = diversePick(j.legal, scores, d2.width, 3, !!d2.cover && j.side !== me);
 			options.set(j.leaf, o);
 		});
 	}
@@ -505,7 +507,7 @@ interface Prepared {
 /** Draw the guesses of their team and rebuild the battle for each. */
 function prepare(input: SolveInput): Prepared {
 	const t0 = performance.now();
-	const o = { samples: 6, keep: 12, perSlot: 4, cover: 'them', anchor: 0, purify: 0.05, depth: 1, width2: 6, replies: 4, iterations: 3000, seed: 1, net: '', ...input.options } as Required<SolveOptions>;
+	const o = { samples: 6, keep: 12, perSlot: 4, cover: 'them', anchor: 0, purify: 0.05, depth: 1, width2: 6, cover2: false, replies: 4, iterations: 3000, seed: 1, net: '', ...input.options } as Required<SolveOptions>;
 	if (o.valueNet) o.value = 'net';
 	// The model picked for move prediction (--select action) has an overfit win estimate, so a
 	// --net alone scores with the formula; the win estimate comes from --value-net (or --value net).
@@ -533,7 +535,7 @@ function prepare(input: SolveInput): Prepared {
 		const det: Determinization = { state, teams: { [input.me]: input.myTeam, [themId]: sample.sets } as Record<SideId, PokemonSet[]>, seed: o.seed * 1000 + k };
 		if (o.value === 'net') det.net = { dir: o.valueNet || o.net, own };
 		if (o.rollout > 0) det.rollout = { dir: o.net, own, turns: o.rollout };
-		if (o.depth === 2) det.depth2 = { dir: o.net, own, width: o.width2 };
+		if (o.depth === 2) det.depth2 = { dir: o.net, own, width: o.width2, cover: o.cover2 };
 		try {
 			const battle = buildDeterminization(det);
 			if (legalChoices(battle, me).length && legalChoices(battle, them).length) { dets.push(det); battles.push(battle); }
