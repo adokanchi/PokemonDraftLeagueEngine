@@ -1,4 +1,5 @@
 /** Bots for practice and bot-vs-bot testing. */
+import type { SlotLabel } from '../data/positions.js';
 import type { Battle, PokemonSet } from '../showdown.js';
 import { cloneBattle, legalChoices, sidesNeedingChoice, sideRequest, submit, type SideIndex } from '../sim/battle.js';
 import { evaluate } from './evaluate.js';
@@ -11,6 +12,30 @@ import { previewFromLog } from './preview.js';
 import { megaStonesOf, policyScores } from '../nn/evaluator.js';
 
 /** Rewrite "switch N" from a rebuilt battle's team order to the real battle's. */
+/** A search mix as slot labels (moves by name, switches by species), for training move prediction. */
+export type SearchMix = { p: number; slots: (SlotLabel | null)[] }[];
+
+/** Turn the search's options (choice strings on its rebuilt battle) into slot labels. */
+export function mixLabels(reference: Battle, side: SideIndex, options: { choice: string; p: number }[]): SearchMix {
+	const s = reference.sides[side]!;
+	return options.filter(o => o.p >= 0.01).map(o => ({
+		p: Math.round(o.p * 1000) / 1000,
+		slots: o.choice.split(', ').map((part, slot): SlotLabel | null => {
+			const m = /^move (\d)(?: (-?\d))?( mega)?$/.exec(part);
+			if (m) {
+				const move = s.active[slot]?.moveSlots[Number(m[1]) - 1]?.move;
+				return move ? { action: 'move', move, target: m[2] === undefined ? undefined : Number(m[2]), mega: !!m[3] } : null;
+			}
+			const sw = /^switch (\d)$/.exec(part);
+			if (sw) {
+				const p = s.pokemon[Number(sw[1]) - 1];
+				return p ? { action: 'switch', species: p.set.species, name: p.name } : null;
+			}
+			return null;
+		}),
+	}));
+}
+
 export function translateChoice(from: Battle, to: Battle, side: SideIndex, choice: string): string {
 	const src = from.sides[side]!.pokemon;
 	const dst = to.sides[side]!.pokemon;
@@ -47,6 +72,8 @@ export class SolverBot implements Policy {
 	readonly timings: number[] = [];
 	/** The search's value of each turn it decided (its own point of view), by battle turn. */
 	readonly values = new Map<number, number>();
+	/** The search's mix each turn it decided (shares ≥ 1%), as slot labels, by battle turn. */
+	readonly mixes = new Map<number, SearchMix>();
 	last?: SolveResult;
 
 	constructor(private opts: SolverBotOptions = {}) {
@@ -115,7 +142,10 @@ export class SolverBot implements Policy {
 			});
 			this.last = res;
 			this.timings.push(res.ms);
-			if (!battle.sides[side]!.pokemon.some(p => p.isActive && p.fainted)) this.values.set(battle.turn, res.value);
+			if (!battle.sides[side]!.pokemon.some(p => p.isActive && p.fainted)) {
+				this.values.set(battle.turn, res.value);
+				this.mixes.set(battle.turn, mixLabels(res.reference, side, res.options));
+			}
 			let pick = res.options[0]!;
 			if (this.opts.play !== 'best') {
 				let r = this.rng();

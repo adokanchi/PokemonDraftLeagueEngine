@@ -34,6 +34,8 @@ export interface Replay extends ReplayEntry {
 	teams?: [PokemonSet[], PokemonSet[]];
 	/** Self-play: the search's value (-1..1, that side's view) when it chose, keyed `${turn}p1`/`${turn}p2`. */
 	values?: Record<string, number>;
+	/** Self-play: the search's mix (shares and slot labels) when it chose, keyed like values. */
+	mixes?: Record<string, { p: number; slots: (import('./positions.js').SlotLabel | null)[] }[]>;
 }
 
 export type Fetcher = (url: string) => Promise<{ ok: boolean; status: number; text(): Promise<string> }>;

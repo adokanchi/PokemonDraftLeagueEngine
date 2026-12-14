@@ -5,7 +5,7 @@
 import { createBattle } from '../sim/battle.js';
 import { makeRng, playOut, RandomPolicy, type Policy } from '../sim/play.js';
 import { randomTeam } from '../../test/helpers.js';
-import { OracleGreedyBot, SolverBot } from './bots.js';
+import { OracleGreedyBot, type SearchMix, SolverBot } from './bots.js';
 import type { SolveOptions } from './solver.js';
 import type { PokemonSet } from '../showdown.js';
 import { viewOfLog } from '../state/parser.js';
@@ -46,7 +46,13 @@ export interface ArenaResult {
 	/** Milliseconds per solver decision. */
 	timings: number[];
 	/** With `record`: the spectator log and both teams (p1, p2). */
-	record?: { log: string; teams: [PokemonSet[], PokemonSet[]]; values?: SearchValues };
+	record?: { log: string; teams: [PokemonSet[], PokemonSet[]]; values?: SearchValues; mixes?: Record<string, SearchMix> };
+}
+
+function searchMixes(policies: [Policy, Policy]): Record<string, SearchMix> | undefined {
+	const out: Record<string, SearchMix> = {};
+	policies.forEach((p, i) => { if (p instanceof SolverBot) for (const [turn, m] of p.mixes) out[`${turn}p${i + 1}`] = m; });
+	return Object.keys(out).length ? out : undefined;
 }
 
 function searchValues(policies: [Policy, Policy]): SearchValues | undefined {
@@ -69,6 +75,6 @@ export function playArenaGame({ game: g, vs, solve, preview, vsPreview, vsReplac
 	const me = solverSide === 0 ? 'A' : 'B';
 	return {
 		game: g, result: !res.winner ? 'tied' : res.winner === me ? 'won' : 'lost', turns: res.turns, timings: bot.timings, rejected: res.rejected.length ? res.rejected : undefined,
-		record: record ? { log: viewOfLog(battle.log).join('\n'), teams: [t1, t2], values: searchValues(policies) } : undefined,
+		record: record ? { log: viewOfLog(battle.log).join('\n'), teams: [t1, t2], values: searchValues(policies), mixes: searchMixes(policies) } : undefined,
 	};
 }

@@ -62,6 +62,8 @@ def parse():
                    help="with --init: train only the who-wins head on the frozen network (e.g. --init models/v3/model.pt)")
     a.add_argument("--search-weight", type=float, default=0.0,
                    help="who-wins target = (1-w) x result + w x the search's own estimate, where self-play recorded it")
+    a.add_argument("--mix-weight", type=float, default=0.0,
+                   help="move-prediction target = (1-w) x the move played + w x the search's mix, where self-play recorded it")
     a.add_argument("--device", default="auto")
     a.add_argument("--seed", type=int, default=1)
     return a.parse_args()
@@ -137,6 +139,7 @@ def value_bce(model, data, rows, batch=4096):
 
 
 SEARCH_WEIGHT = 0.0  # set from --search-weight
+MIX_WEIGHT = 0.0  # set from --mix-weight
 
 
 def value_target(labels):
@@ -169,6 +172,22 @@ def losses(model, ints, floats, labels, loser_weight, can_mega_col):
         stats["labelled"] += int(has.sum())
         stats["masked"] += int((has & ~legal_at).sum())  # labelled choice the mask calls illegal (should be ~0)
         ok = has & legal_at
+        # Self-play: blend in the search's mix for this slot (percent per action, -1 unknown).
+        mix = labels[:, 8 + 10 * s: 18 + 10 * s].float() if MIX_WEIGHT > 0 and labels.shape[1] >= 28 else None
+        if mix is not None:
+            mix = mix.clamp(min=0) * out["legal"][:, s].float()
+            has_mix = (mix.sum(-1) > 0) & out["own_exists"][:, s]
+            ok = ok & ~has_mix  # rows with a mix use the soft target below
+            if has_mix.any():
+                q = mix[has_mix] / mix[has_mix].sum(-1, keepdim=True)
+                hard = has[has_mix] & legal_at[has_mix]
+                onehot = F.one_hot(a[has_mix].clamp(min=0), 10).float() * hard.unsqueeze(-1).float()
+                w = MIX_WEIGHT * torch.ones_like(hard, dtype=torch.float)
+                w = torch.where(hard, w, torch.ones_like(w))  # no played label: the mix alone
+                target = (1 - w).unsqueeze(-1) * onehot + w.unsqueeze(-1) * q
+                logp = F.log_softmax(out["action"][has_mix, s].float(), -1)
+                act_l.append(-(target * logp).sum(-1))
+                act_w.append(w_row[has_mix])
         if ok.any():
             act_l.append(F.cross_entropy(out["action"][ok, s].float(), a[ok], reduction="none"))
             act_w.append(w_row[ok])
@@ -286,9 +305,10 @@ def epoch_rows(base_rows, games, repeat, k, rng):
 
 
 def main():
-    global SEARCH_WEIGHT
+    global SEARCH_WEIGHT, MIX_WEIGHT
     args = parse()
     SEARCH_WEIGHT = args.search_weight
+    MIX_WEIGHT = args.mix_weight
     torch.manual_seed(args.seed)
     np.random.seed(args.seed)
     device = ("cuda" if torch.cuda.is_available() else "cpu") if args.device == "auto" else args.device
