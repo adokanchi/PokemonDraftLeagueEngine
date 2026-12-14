@@ -20,6 +20,7 @@ Writes OUT/model.pt (weights + config) and OUT/metrics.json.
 import argparse
 import json
 import math
+import zlib
 import os
 import sys
 import time
@@ -323,7 +324,10 @@ def main():
     can_mega_col = layout["mon_floats"].index("can_mega")
 
     held = d.meta[:, 4] == 1
-    val = ~held & (d.meta[:, 0] % 50 == 7)
+    # Validation by game id, not by row index: the same game can appear in two datasets (e.g.
+    # data/features and a filtered subset of it), and must land on the same side of the split.
+    val_game = np.array([zlib.crc32(str(g).encode()) % 50 == 7 for g in d.games], dtype=bool)
+    val = ~held & val_game[d.meta[:, 0]]
     train = ~held & ~val
     if args.min_rating:
         train &= d.meta[:, 3] >= args.min_rating
