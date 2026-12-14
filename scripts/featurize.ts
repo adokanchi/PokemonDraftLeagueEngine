@@ -5,6 +5,11 @@
  *   npm run featurize                      # all replays, as many processes as cores and free memory allow
  *   npm run featurize -- --jobs 4 --max 2000 --dir data/replays --out data/features
  *   npm run featurize -- --dir data/selfplay --newest 30000 --out data/features-selfplay-v4   # only the latest run
+ *   npm run featurize -- --min-rating 1500 --rated-only --since 2026-10-26 --out data/features-top
+ *   npm run featurize -- --format gen9championsvgc2026regmcbo3 --out data/features-bo3
+ *
+ * Filters: --min-rating R (unrated replays pass unless --rated-only), --rated-only,
+ * --since / --until YYYY-MM-DD (date played), --format (one replay folder).
  *
  * Output in data/features/<format>/:
  *   layout.json   field names and label codes (the contract with the Python side)
@@ -12,7 +17,8 @@
  *   properties.json  types, base stats, move power/category/target/flags... per vocab row
  *   games.txt     replay id per game index
  *   per shard k:  ints-k.i16 (rows × 12 × 9), floats-k.i8 (rows × (12 × mon floats + global), value/127),
- *                 labels-k.i8 (rows × 8; the last is the search's value ×127 in self-play, -128 unknown), meta-k.i32 (rows × 5: game, turn, side, rating, held out)
+ *                 labels-k.i8 (rows × 28: actions, result, the search's value ×127 in self-play (-128 unknown), then
+ *                 the search's mix per slot as percent per action 0-9 (-1 unknown)), meta-k.i32 (rows × 5: game, turn, side, rating, held out)
  * Read with python/dataset.py.
  */
 import { fork } from 'node:child_process';
@@ -40,6 +46,18 @@ const byTime = (list: string[]) => list.map(id => ({ id, t: statSync(join(dir, f
 	.sort((a, b) => b.t - a.t || (a.id < b.id ? -1 : 1)).slice(0, newest).map(x => x.id).sort();
 const ids = (newest ? byTime(store.ids(format)) : store.ids(format).sort()).slice(0, opt('max') ? Number(opt('max')) : undefined);
 const shardArg = opt('shard');
+// Filters (replays without the field pass unless --rated-only): rating at upload, date played.
+const minRating = opt('min-rating') ? Number(opt('min-rating')) : undefined;
+const ratedOnly = args.includes('--rated-only');
+const since = opt('since') ? Date.parse(opt('since')!) / 1000 : undefined;
+const until = opt('until') ? Date.parse(opt('until')!) / 1000 : undefined;
+const keep = (r: { rating?: number | null; uploadtime?: number }) => {
+	if (ratedOnly && !r.rating) return false;
+	if (minRating !== undefined && r.rating && r.rating < minRating) return false;
+	if (since !== undefined && (r.uploadtime ?? 0) < since) return false;
+	if (until !== undefined && (r.uploadtime ?? 0) >= until) return false;
+	return true;
+};
 
 if (!shardArg) {
 	// Each process holds its own copy of Showdown's data and the usage stats (up to ~1 GB), so free
@@ -72,16 +90,16 @@ if (!shardArg) {
 		});
 		child.on('exit', code => (code === 0 ? res() : rej(new Error(`shard ${k} exited with ${code}`))));
 	})));
-	let rows = 0, games = 0, skippedSides = 0, failed = 0, held = 0;
+	let rows = 0, games = 0, skippedSides = 0, failed = 0, held = 0, filtered = 0;
 	const act = { known: 0, slots: 0 };
 	for (let k = 0; k < jobs; k++) {
 		const s = JSON.parse(readFileSync(join(outDir, `shard-${k}.json`), 'utf8'));
-		rows += s.rows; games += s.games; skippedSides += s.skippedSides; failed += s.failed; held += s.heldOutRows;
+		rows += s.rows; games += s.games; filtered += s.filtered ?? 0; skippedSides += s.skippedSides; failed += s.failed; held += s.heldOutRows;
 		act.known += s.actionsKnown; act.slots += s.actionSlots;
 	}
 	console.log(`${rows} positions from ${games} games (${held} held out) in ${((Date.now() - started) / 1000).toFixed(0)} s`);
 	console.log(`  choices with a usable label: ${act.known} of ${act.slots} active slots (${(100 * act.known / Math.max(1, act.slots)).toFixed(1)}%)`);
-	console.log(`  ${skippedSides} sides skipped (own Zoroark or incomplete team), ${failed} games failed`);
+	console.log(`  ${skippedSides} sides skipped (own Zoroark or incomplete team), ${failed} games failed${filtered ? `, ${filtered} filtered out` : ''}`);
 	process.exit(0);
 }
 
@@ -94,7 +112,7 @@ const files = {
 	labels: openSync(join(outDir, `labels-${k}.i8`), 'w'),
 	meta: openSync(join(outDir, `meta-${k}.i32`), 'w'),
 };
-const stats = { rows: 0, games: 0, skippedSides: 0, failed: 0, heldOutRows: 0, actionsKnown: 0, actionSlots: 0 };
+const stats = { filtered: 0, rows: 0, games: 0, skippedSides: 0, failed: 0, heldOutRows: 0, actionsKnown: 0, actionSlots: 0 };
 let processed = 0;
 for (let g = k; g < ids.length; g += n) {
 	const id = ids[g]!;
@@ -102,7 +120,8 @@ for (let g = k; g < ids.length; g += n) {
 	let ex, replay;
 	try {
 		replay = store.load(format, id);
-		ex = gameExamples(id, replay.log, vocab, { prior, teams: replay.teams, values: replay.values });
+		if (!keep(replay)) { stats.filtered++; continue; }
+		ex = gameExamples(id, replay.log, vocab, { prior, teams: replay.teams, values: replay.values, mixes: replay.mixes });
 	} catch (e) {
 		stats.failed++;
 		if (stats.failed <= 3) console.warn(`${id}: ${(e as Error).message.split('\n')[0]}`);

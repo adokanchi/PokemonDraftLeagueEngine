@@ -49,7 +49,8 @@ export function encodeSlot(l: SlotLabel | null | undefined, slot: number, f: Fea
 		if (i < 0) i = f.ownSpecies.findIndex(s => dex.species.get(s).baseSpecies === want.baseSpecies);
 		return [i < 0 ? ACTION_UNKNOWN : SWITCH_BASE + i, 0, 0];
 	}
-	const idx = (f.ownMoves[slot] ?? []).indexOf(l.move);
+	const want = toID(l.move);
+	const idx = (f.ownMoves[slot] ?? []).findIndex(m => toID(m) === want); // sets may hold ids or names
 	if (idx < 0) return [ACTION_UNKNOWN, 0, 0];
 	let target = 0;
 	if (TARGETED.has(dex.moves.get(l.move).target)) {
@@ -58,7 +59,7 @@ export function encodeSlot(l: SlotLabel | null | undefined, slot: number, f: Fea
 	return [idx, target, l.mega ? 1 : 0];
 }
 
-export function gameExamples(id: string, log: string, vocab: Vocab, opts: { prior?: SetPrior; teams?: [PokemonSet[], PokemonSet[]]; values?: Record<string, number> } = {}): Example[] {
+export function gameExamples(id: string, log: string, vocab: Vocab, opts: { prior?: SetPrior; teams?: [PokemonSet[], PokemonSet[]]; values?: Record<string, number>; mixes?: Record<string, { p: number; slots: (SlotLabel | null)[] }[]> } = {}): Example[] {
 	const lines = log.split('\n');
 	const labels = labelLog(lines);
 	if (!labels.winner || changesFormat(lines) || unsupportedSpecies(lines).length) return [];
@@ -89,7 +90,19 @@ export function gameExamples(id: string, log: string, vocab: Vocab, opts: { prio
 			// The search's value when it chose this turn (self-play), -128 when unknown.
 			const v = opts.values?.[`${turn}${side}`];
 			const searchValue = v === undefined ? -128 : Math.round(Math.max(-1, Math.min(1, v)) * 127);
-			out.push({ turn, side, features, labels: Int8Array.from([...a, ...b, labels.winner === side ? 1 : -1, searchValue]) });
+			// The search's mix (self-play), per slot as percent per action 0-9; -1 when unknown.
+			const mix = opts.mixes?.[`${turn}${side}`];
+			const dists = [0, 1].map(slot => {
+				const d = new Array<number>(10).fill(0);
+				for (const o of mix ?? []) {
+					const l = o.slots[slot];
+					const [act] = l ? encodeSlot(l, slot, features) : [-1];
+					if (act >= 0) d[act] = d[act]! + o.p;
+				}
+				const total = d.reduce((x, y) => x + y, 0);
+				return total > 0 ? d.map(x => Math.round(100 * x / total)) : new Array<number>(10).fill(-1);
+			});
+			out.push({ turn, side, features, labels: Int8Array.from([...a, ...b, labels.winner === side ? 1 : -1, searchValue, ...dists[0]!, ...dists[1]!]) });
 		}
 	}
 	return out;
